@@ -1,0 +1,60 @@
+{
+  // Attach to the running compose stack (`docker compose up -d` first).
+  "version": "0.2.0",
+  "configurations": [
+    {
+      // F5 shows the container's process list: pick the `TravelApp.Api` process (not `dotnet watch`).
+      // Hot-reload "rude edits" restart the process, which detaches the debugger — just F5 again.
+      "name": "Backend: Attach .NET (container)",
+      "type": "coreclr",
+      "request": "attach",
+      "processId": "${command:pickRemoteProcess}",
+      "pipeTransport": {
+        "pipeProgram": "docker",
+        "pipeArgs": ["exec", "-i", "travelapp-backend"],
+        "pipeCwd": "${workspaceFolder}",
+        "debuggerPath": "/vsdbg/vsdbg",
+        "quoteArgs": false
+      },
+      "sourceFileMap": {
+        "/app": "${workspaceFolder}/backend"
+      },
+      "justMyCode": true,
+      "requireExactSource": false
+    },
+    {
+      // Server-side code: server components, route handlers, server actions, middleware.
+      "name": "Frontend: Attach Next.js server (container)",
+      "type": "node",
+      "request": "attach",
+      "address": "127.0.0.1",
+      "port": 9229,
+      "localRoot": "${workspaceFolder}/frontend",
+      "remoteRoot": "/app",
+      "restart": true,
+      "sourceMaps": true,
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // Client-side code: launches a debuggable Chrome against the dev server.
+      "name": "Frontend: Debug client (Chrome)",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:3000",
+      "webRoot": "${workspaceFolder}/frontend",
+      "sourceMapPathOverrides": {
+        "/app/*": "${webRoot}/*"
+      }
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Full stack: attach backend + Next.js server",
+      "configurations": [
+        "Backend: Attach .NET (container)",
+        "Frontend: Attach Next.js server (container)"
+      ],
+      "stopAll": true
+    }
+  ]
+}

@@ -1,0 +1,1325 @@
+{
+  "id": "tvlGenerate00001",
+  "name": "TravelApp - Generate tour promo",
+  "active": false,
+  "nodes": [
+    {
+      "id": "e418d648-d3de-3778-c3b9-106f078e1b51",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "content": "## TravelApp - Generate tour promo\n\nTriggered by the .NET API (`POST /webhook/generate-tour-promo`, HMAC-signed).\n\nGemini writes 3 concepts -> Pexels/Pixabay portrait media (and/or the agency's own library, ranked per scene by Gemini embeddings + tags) -> Remotion renders into media storage -> signed callback to `/api/webhooks/n8n/content-ready` (draft posts).\n\nAny failing step reports `succeeded: false`, so the campaign becomes **Failed** (retryable) instead of hanging.\n\n**AI footage** (opt-in, paid): Gemini Omni Flash makes the clips the backend reserved; stock fills the rest and replaces failed clips. Made clips are reported so the API can bill them against the monthly allowance and add them to the media library.\n\nCode nodes are generated from `n8n/src` - edit there and rebuild.",
+        "width": 560,
+        "height": 300
+      }
+    },
+    {
+      "id": "a64ff2cb-ccc0-e518-c9cb-7108359ccb2d",
+      "name": "Webhook: generate",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        320
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generate-tour-promo",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "be88ca76-eedc-04e8-98bc-d7054d988197"
+    },
+    {
+      "id": "1119f2d7-3679-d68a-a431-b7637ff5dfe2",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        320
+      ],
+      "parameters": {
+        "jsCode": "// Verifies the backend's webhook signature (see backend WebhookSignature.cs):\n//   X-TravelApp-Signature = \"sha256=\" + hex(HMAC-SHA256(secret, `${timestamp}.${rawBody}`))\n// over the exact bytes received (Webhook node \"Raw Body\" option), then parses the JSON payload.\nconst crypto = require('crypto');\n\nconst MAX_CLOCK_SKEW_SECONDS = 300;\n\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\nconst timestamp = String(headers['x-travelapp-timestamp'] ?? '');\nconst signature = String(headers['x-travelapp-signature'] ?? '').toLowerCase();\nconst secret = $env.TRAVELAPP_WEBHOOK_HMAC_SECRET;\n\nif (!secret) throw new Error('TRAVELAPP_WEBHOOK_HMAC_SECRET is not set on the n8n container.');\nif (!item.binary?.data) throw new Error('Raw body missing: enable the Webhook node\\'s \"Raw Body\" option.');\n\nconst rawBody = await this.helpers.getBinaryDataBuffer(0, 'data');\n\nconst fresh = /^\\d+$/.test(timestamp) && Math.abs(Date.now() / 1000 - Number(timestamp)) <= MAX_CLOCK_SKEW_SECONDS;\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest('hex');\nconst valid = fresh\n  && expected.length === signature.length\n  && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));\n\nreturn [{ json: { valid, payload: valid ? JSON.parse(rawBody.toString('utf8')) : null } }];"
+      }
+    },
+    {
+      "id": "d9cbda66-f915-32b3-ec1f-faf44ecd990f",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b0871d82-48d4-dbec-6ff2-5c9022a3ea85",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5eb359b0-9df2-cf6b-ed5a-10a74411e1cf",
+      "name": "Respond 202",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        220
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\":true}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "822fb6fc-729c-f853-86c3-f0475a0dad86",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        440
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"invalid signature\"}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "eaed2cbd-fbe2-491d-52e1-1100ccfb57ed",
+      "name": "Prepare job",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        220
+      ],
+      "parameters": {
+        "jsCode": "// Job payload from the backend + pipeline settings + the Gemini request.\n// Input: the verified payload (Respond to Webhook passes its input through).\nconst job = $input.first().json.payload;\n\n// ── Settings — edit here ──────────────────────────────────────────────────────\nconst config = {\n  geminiModel: 'gemini-flash-latest',\n  // Tried when the primary model still fails after retries (e.g. 503 \"high demand\").\n  geminiFallbackModel: 'gemini-flash-lite-latest',\n  // Must match the model (and dimensionality) the media workflow embeds library assets with.\n  embeddingModel: 'gemini-embedding-001',\n  embeddingDimensions: 768,\n  // AI footage (sourcing mode AiGenerated). Veo left the Gemini API on 2026-10-22; Omni Flash is its\n  // successor there (~$0.07/s at 720p, no free tier). Clip count/length come from the backend.\n  omniModel: 'gemini-omni-1.2-flash',\n  rendererUrl: $env.TRAVELAPP_RENDERER_URL || 'http://renderer:3100',\n  backendUrl: $env.TRAVELAPP_BACKEND_URL || 'http://backend:5000',\n  targetVideoSeconds: 20,\n};\n\nconst CONCEPTS = ['Adventure', 'Luxury', 'Value'];\n// Formats to write copy for (older payloads don't send any → Reel only).\nconst formats = job.formats?.length ? job.formats : ['Reel'];\nconst wants = (f) => formats.includes(f);\nconst MUSIC_MOODS = ['upbeat', 'cinematic', 'chill', 'epic', 'romantic'];\n\nconst it = job.itinerary;\nconst brand = job.brandKit;\n// Agency defaults from Settings → Preferences (older payloads may not carry them).\nconst prefs = job.preferences ?? { captionLanguage: 'English', toneOfVoice: 'Friendly', useEmojis: false, defaultCallToAction: 'Book now' };\n\nconst TONES = {\n  Friendly: 'warm, upbeat and conversational',\n  Luxury: 'refined, elegant and exclusive',\n  Adventurous: 'energetic, bold and thrilling',\n  Professional: 'clear, trustworthy and informative',\n};\n\n// The agency's example posts (one per format): match their style, never their facts.\nconst SAMPLE_LABEL = { Reel: 'Reels', ImagePost: 'image posts', Carousel: 'carousels', Story: 'stories' };\nconst TEXT_AMOUNT = { minimal: 'very little on-screen text', moderate: 'a moderate amount of on-screen text', heavy: 'plenty of on-screen text' };\nconst samples = (job.samples ?? []).filter((s) => formats.includes(s.format) && s.styleNotes);\nconst sampleGuide = samples.length\n  ? `\\n\\nThe agency gave example posts they like. Match each format's style (hook style and length, tone, text amount,\nemoji and hashtag use, call to action) while following all the rules above. Never copy facts, places, prices or\nwording from the examples.\\n${samples.map((s) => [\n      `${SAMPLE_LABEL[s.format] ?? s.format}: ${s.styleNotes}`,\n      s.textDensity ? `  Aim for ${TEXT_AMOUNT[s.textDensity] ?? s.textDensity}.` : null,\n      s.format === 'Reel' && s.pace ? `  Pace: ${s.pace}${s.pace === 'fast' ? ' (short punchy onScreenText lines)' : s.pace === 'slow' ? ' (fewer, calmer onScreenText lines)' : ''}.` : null,\n      s.format === 'Reel' && s.musicMood ? `  Prefer the music mood \"${s.musicMood}\" unless an angle clearly needs another.` : null,\n      s.exampleCaption ? `  Their example caption (for voice, length and emoji use only):\\n  \"\"\"${String(s.exampleCaption).slice(0, 800)}\"\"\"` : null,\n    ].filter(Boolean).join('\\n')).join('\\n')}`\n  : '';\n\nconst systemPrompt = `You are a senior short-form video copywriter for tour and travel agencies.\nYou write concepts for Instagram and Facebook promos: ${formats.map((f) => ({ Reel: `9:16 Reels (${config.targetVideoSeconds}-30 seconds)`, ImagePost: '4:5 feed image posts', Carousel: '4:5 swipeable carousels', Story: '9:16 story images' })[f]).join(', ')}.\nWrite hook, caption, onScreenText and callToAction in ${prefs.captionLanguage}, in a ${TONES[prefs.toneOfVoice] ?? TONES.Friendly} tone.\nReturn exactly three concepts, one per angle:\n- Adventure: thrill, discovery, activities.\n- Luxury: comfort, exclusivity, premium experiences.\n- Value: what is included, savings, price-to-experience ratio.\nRules:\n- hook: the first line on screen, max 80 characters, scroll-stopping, no emojis.\n- caption: 2-4 sentences for the post, max 600 characters, ends with a call to action, no hashtags.${prefs.useEmojis ? ' Use 1-3 fitting emojis.' : ' No emojis.'}\n- hashtags: 5-10 relevant hashtags without the # sign, no spaces.\n- searchKeywords: exactly 5 stock-footage search phrases IN ENGLISH (whatever the caption language) of 1-3 words, concrete visual subjects\n  (e.g. \"rice terrace aerial\", \"infinity pool sunset\"), shootable in portrait, no brand names. Put the most\n  representative phrase first.\n- onScreenText: 3-5 short animated caption lines, max 40 characters each, in viewing order.\n- callToAction: max 25 characters; the agency's usual one is \"${prefs.defaultCallToAction}\" — use it or a close variant.\n- musicMood: one of ${MUSIC_MOODS.join(', ')}.\n- aiScore: 0-100, your predicted engagement for this agency's audience relative to the other two concepts.\n- aiRationale: one sentence explaining the score.${wants('ImagePost') || wants('Carousel') ? `\n- imageHeadline: headline for a 4:5 feed image, max 55 characters, no emojis.` : ''}${wants('ImagePost') ? `\n- bullets: exactly 3 selling points for the image post, max 32 characters each, no emojis.` : ''}${wants('Carousel') ? `\n- slides: 4 or 5 swipeable carousel cards in order. The first has kind \"cover\" (a teaser title), the last\n  has kind \"offer\" (the package name as title and what is included as text), the ones between have kind\n  \"highlight\" (one highlight each). title max 45 characters, text max 110 characters, no emojis.` : ''}${wants('Story') ? `\n- storyHeadline: 2-6 punchy words for a 9:16 story image, max 40 characters, no emojis.\n- storyCallToAction: max 20 characters, an action that fits stories (e.g. \"DM us to book\").` : ''}\nOnly use facts present in the package details. Never invent prices, dates or inclusions.\nWhen you mention the price, state it with its basis exactly as given (per person, or for the whole package).${sampleGuide}`;\n\nconst lines = [\n  `Agency: ${brand.agencyName}`,\n  `Package: ${it.title}`,\n  `Destination: ${job.destination}`,\n  `Duration: ${it.durationDays} days`,\n  it.priceBasis === 'Total'\n    ? `Price: ${it.priceFrom} ${it.currency} for the whole package (total, not per person)`\n    : `Price: from ${it.priceFrom} ${it.currency} per person`,\n  it.targetAudience ? `Target audience: ${it.targetAudience}` : null,\n  it.highlights?.length ? `Highlights:\\n- ${it.highlights.join('\\n- ')}` : null,\n  `Itinerary:\\n${String(it.itinerary).slice(0, 6000)}`,\n  job.revisionNotes\n    ? `\\nThe client reviewed the previous drafts and asked for these changes. Apply them to all three concepts:\\n${job.revisionNotes}`\n    : null,\n].filter(Boolean);\n\nconst conceptSchema = {\n  type: 'OBJECT',\n  properties: {\n    concept: { type: 'STRING', format: 'enum', enum: CONCEPTS },\n    hook: { type: 'STRING' },\n    caption: { type: 'STRING' },\n    hashtags: { type: 'ARRAY', items: { type: 'STRING' } },\n    searchKeywords: { type: 'ARRAY', items: { type: 'STRING' }, minItems: 5, maxItems: 5 },\n    onScreenText: { type: 'ARRAY', items: { type: 'STRING' } },\n    callToAction: { type: 'STRING' },\n    musicMood: { type: 'STRING', format: 'enum', enum: MUSIC_MOODS },\n    aiScore: { type: 'NUMBER' },\n    aiRationale: { type: 'STRING' },\n  },\n  required: ['concept', 'hook', 'caption', 'hashtags', 'searchKeywords', 'onScreenText', 'callToAction', 'musicMood', 'aiScore', 'aiRationale'],\n  propertyOrdering: ['concept', 'hook', 'caption', 'hashtags', 'searchKeywords', 'onScreenText', 'callToAction', 'musicMood', 'aiScore', 'aiRationale'],\n};\n\n// Per-format copy, only for the formats this round renders (keeps the response small).\nconst extra = {};\nif (wants('ImagePost') || wants('Carousel')) extra.imageHeadline = { type: 'STRING' };\nif (wants('ImagePost')) extra.bullets = { type: 'ARRAY', items: { type: 'STRING' }, minItems: 3, maxItems: 3 };\nif (wants('Carousel')) {\n  extra.slides = {\n    type: 'ARRAY',\n    minItems: 4,\n    maxItems: 5,\n    items: {\n      type: 'OBJECT',\n      properties: {\n        kind: { type: 'STRING', format: 'enum', enum: ['cover', 'highlight', 'offer'] },\n        title: { type: 'STRING' },\n        text: { type: 'STRING' },\n      },\n      required: ['kind', 'title', 'text'],\n      propertyOrdering: ['kind', 'title', 'text'],\n    },\n  };\n}\nif (wants('Story')) {\n  extra.storyHeadline = { type: 'STRING' };\n  extra.storyCallToAction = { type: 'STRING' };\n}\nObject.assign(conceptSchema.properties, extra);\nconceptSchema.required.push(...Object.keys(extra));\nconceptSchema.propertyOrdering.push(...Object.keys(extra));\n\nconst geminiRequest = {\n  systemInstruction: { parts: [{ text: systemPrompt }] },\n  contents: [{ role: 'user', parts: [{ text: lines.join('\\n') }] }],\n  generationConfig: {\n    temperature: 0.9,\n    responseMimeType: 'application/json',\n    responseSchema: {\n      type: 'OBJECT',\n      properties: { concepts: { type: 'ARRAY', items: conceptSchema, minItems: 3, maxItems: 3 } },\n      required: ['concepts'],\n    },\n  },\n};\n\nreturn [{ json: { job, config, geminiRequest } }];"
+      }
+    },
+    {
+      "id": "04216901-425d-b008-bd81-4af0c2fdb234",
+      "name": "Own AI model?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        990,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f5c58a8e-2a4a-3207-3c6a-7e0282ef3295",
+              "leftValue": "={{ $('Prepare job').first().json.job.useOwnModelForCopy === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "70deb415-1342-e6c4-ddd2-f2b70e9bd4b1",
+      "name": "Sign AI request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        20
+      ],
+      "parameters": {
+        "jsCode": "// Copy for this round, written by the agency's own AI model.\nconst { job: aiJob, geminiRequest: aiGeminiRequest } = $('Prepare job').first().json;\nconst aiRequest = { agencyId: aiJob.agencyId, task: 'Copy', request: aiGeminiRequest };\n\n// The agency's own AI model: wraps the request this workflow would send to the built-in model and\n// signs it for the API's AI gateway, which calls the agency's provider with the agency's key\n// (the key never comes through n8n). Expects `aiRequest = { agencyId, task, request }` from the\n// file concatenated before this one.\nconst crypto = require('crypto');\n\nconst secret = $env.TRAVELAPP_WEBHOOK_HMAC_SECRET;\nif (!secret) throw new Error('TRAVELAPP_WEBHOOK_HMAC_SECRET is not set on the n8n container.');\n\nconst rawBody = JSON.stringify(aiRequest);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n\nreturn [{ json: { rawBody, timestamp, signature } }];"
+      }
+    },
+    {
+      "id": "e0f2655b-d494-1b65-be27-1e24201da699",
+      "name": "Your AI model: concepts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        20
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRAVELAPP_BACKEND_URL || 'http://backend:5000' }}/api/webhooks/n8n/ai/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-TravelApp-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-TravelApp-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "9de0ad23-643e-fa80-2cad-f4d9469367c6",
+      "name": "Gemini: concepts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        220
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Prepare job').first().json.config.geminiModel }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Prepare job').first().json.geminiRequest) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredGemini001",
+          "name": "Gemini API key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "f09007c7-4c36-4596-e5ab-58ff3337f2cc",
+      "name": "Gemini: fallback model",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Prepare job').first().json.config.geminiFallbackModel }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Prepare job').first().json.geminiRequest) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredGemini001",
+          "name": "Gemini API key"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "3ddfdd60-78dc-3229-7b9b-05cdf00c2849",
+      "name": "Split concepts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        220
+      ],
+      "parameters": {
+        "jsCode": "// Parses Gemini's structured output into one item per concept and sanitizes every field\n// to the limits the backend validates. Each item's `query` drives the stock media searches.\nconst { job } = $('Prepare job').first().json;\nconst response = $input.first().json;\n\nconst candidate = response.candidates?.[0];\nconst text = (candidate?.content?.parts ?? []).map((p) => p.text ?? '').join('');\nif (!text) throw new Error(`Gemini returned no content (finishReason: ${candidate?.finishReason ?? 'unknown'}).`);\n\nlet parsed;\ntry {\n  parsed = JSON.parse(text);\n} catch {\n  throw new Error('Gemini returned text that is not valid JSON.');\n}\n\nconst CONCEPTS = ['Adventure', 'Luxury', 'Value'];\nconst clean = (value) => String(value ?? '').trim();\nconst cleanList = (values, max) => (Array.isArray(values) ? values : []).map(clean).filter(Boolean).slice(0, max);\n\nconst seen = new Set();\nconst concepts = [];\nfor (const c of parsed.concepts ?? []) {\n  if (!CONCEPTS.includes(c.concept) || seen.has(c.concept)) continue;\n  seen.add(c.concept);\n  concepts.push(c);\n}\nif (concepts.length === 0) throw new Error('Gemini returned no usable concepts.');\n\n// Agency default hashtags (Settings → Preferences) come first, then the AI's, de-duplicated.\nconst defaultHashtags = job.preferences?.defaultHashtags ?? [];\nconst defaultCallToAction = job.preferences?.defaultCallToAction || 'Book now';\nconst normalizeTag = (h) => h.replace(/^#+/, '').replace(/\\s+/g, '');\nconst mergeHashtags = (aiTags) => {\n  const seen = new Set();\n  return [...defaultHashtags, ...aiTags].map(normalizeTag).filter((tag) => {\n    const key = tag.toLowerCase();\n    if (!tag || seen.has(key)) return false;\n    seen.add(key);\n    return true;\n  }).slice(0, 30);\n};\n\nconst clip = (value, max) => clean(value).slice(0, max);\n\n// Carousel: cover first, offer last, highlights between; tolerate the model getting kinds wrong.\nfunction cleanSlides(slides) {\n  const list = (Array.isArray(slides) ? slides : [])\n    .map((s) => ({ kind: s?.kind, title: clip(s?.title, 60), text: clip(s?.text, 140) }))\n    .filter((s) => s.title)\n    .slice(0, 5);\n  return list.map((s, i) => ({ ...s, kind: i === 0 ? 'cover' : i === list.length - 1 && list.length > 1 ? 'offer' : 'highlight' }));\n}\n\nreturn concepts.map((c) => {\n  const searchKeywords = cleanList(c.searchKeywords, 5);\n  return {\n    json: {\n      concept: c.concept,\n      hook: clean(c.hook).slice(0, 300),\n      caption: clean(c.caption).slice(0, 2200),\n      hashtags: mergeHashtags(cleanList(c.hashtags, 30)),\n      searchKeywords,\n      onScreenText: cleanList(c.onScreenText, 5).map((line) => line.slice(0, 60)),\n      callToAction: clean(c.callToAction).slice(0, 40) || defaultCallToAction,\n      musicMood: clean(c.musicMood) || 'upbeat',\n      aiScore: Math.min(100, Math.max(0, Number(c.aiScore) || 0)),\n      aiRationale: clean(c.aiRationale).slice(0, 2000),\n      query: (searchKeywords[0] || job.destination).slice(0, 100),\n      // Still formats (absent when not requested).\n      imageHeadline: clip(c.imageHeadline, 70) || null,\n      bullets: cleanList(c.bullets, 3).map((b) => b.slice(0, 40)),\n      slides: cleanSlides(c.slides),\n      storyHeadline: clip(c.storyHeadline, 50) || null,\n      storyCallToAction: clip(c.storyCallToAction, 25) || null,\n    },\n  };\n});"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b107d4f2-4c8b-74fa-8d86-900ac5c5d74d",
+      "name": "AI footage?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d2d2dcd5-dd85-5c4b-644b-9a163d4cd4ee",
+              "leftValue": "={{ $('Prepare job').first().json.job.sourcing?.mode === 'AiGenerated' && ($('Prepare job').first().json.job.sourcing?.ai?.clipsPerConcept ?? 0) > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f8bfe482-d775-1f77-e383-3603c8c892e0",
+      "name": "AI clip prompts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -120
+      ],
+      "parameters": {
+        "jsCode": "// AI footage: one item per clip to generate (clipsPerConcept per concept, never more than the\n// backend reserved). Each carries the Gemini Omni request; a clip's id names its file in storage.\nconst crypto = require('crypto');\nconst { job, config } = $('Prepare job').first().json;\nconst ai = job.sourcing?.ai ?? { clipsPerConcept: 0 };\nconst concepts = $('Split concepts').all().map((i) => i.json);\n\nconst STYLE = {\n  Adventure: 'dynamic, energetic camera movement, sense of thrill and discovery',\n  Luxury: 'slow, elegant gimbal glide, golden-hour light, refined and premium',\n  Value: 'bright, inviting wide establishing shot, clear sunny day',\n};\n\nconst items = [];\nfor (const concept of concepts) {\n  const keywords = concept.searchKeywords?.length ? concept.searchKeywords : [job.destination];\n  for (let k = 0; k < Math.min(2, ai.clipsPerConcept ?? 0); k++) {\n    const subject = keywords[k % keywords.length];\n    const prompt = [\n      `Vertical 9:16 cinematic travel b-roll of ${subject}, ${job.destination}.`,\n      `${STYLE[concept.concept] ?? STYLE.Value}.`,\n      'Photorealistic, natural colours, smooth continuous shot.',\n      'No on-screen text, no logos, no watermarks, no close-up faces. Ambient sound only.',\n    ].join(' ');\n    items.push({\n      json: {\n        clipId: crypto.randomUUID(),\n        concept: concept.concept,\n        index: k,\n        prompt,\n        keywords: [subject],\n        omniRequest: {\n          model: config.omniModel,\n          input: prompt,\n          response_format: {\n            type: 'video',\n            aspect_ratio: ai.aspectRatio ?? '9:16',\n            duration: `${ai.clipSeconds ?? 5}s`,\n            resolution: ai.resolution ?? '720p',\n            delivery: 'uri', // the file is downloaded separately with the API key header\n          },\n          background: false,\n          store: false,\n          stream: false,\n        },\n      },\n    });\n  }\n}\nreturn items;"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "69243b39-12c3-5c54-aa64-d007caf9fa15",
+      "name": "Omni: generate clip",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/interactions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.omniRequest) }}",
+        "options": {
+          "timeout": 300000,
+          "batching": {
+            "batch": {
+              "batchSize": 2,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredGemini001",
+          "name": "Gemini API key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "12d468bf-8a62-db12-1526-5a1e5583a212",
+      "name": "AI clip results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -120
+      ],
+      "parameters": {
+        "jsCode": "// Reads each Omni response (index-aligned with the prompts; failed calls are `error` items).\n// A clip counts as made (billed) when the response contains a video; its URI is downloaded next.\nconst prompts = $('AI clip prompts').all().map((i) => i.json);\n\nfunction findVideo(response) {\n  for (const step of response?.steps ?? []) {\n    for (const part of step?.content ?? []) {\n      if (part?.type === 'video') return part;\n    }\n  }\n  return null;\n}\n\nreturn $input.all().map((item, k) => {\n  const response = item.json;\n  const video = findVideo(response);\n  const error = response?.error ? (typeof response.error === 'string' ? response.error : response.error.message ?? JSON.stringify(response.error)) : null;\n  return {\n    json: {\n      ...prompts[k],\n      omniRequest: undefined,\n      made: !!video,\n      // Inline (base64) delivery isn't stored: the request always asks for a URI.\n      uri: video?.uri ?? null,\n      error: video ? null : error ?? 'no video in the response',\n    },\n    pairedItem: { item: k },\n  };\n});"
+      }
+    },
+    {
+      "id": "69e60f3d-6a26-a232-737b-405a4bff698b",
+      "name": "Download clip",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        -120
+      ],
+      "parameters": {
+        "url": "={{ $json.uri }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredGemini001",
+          "name": "Gemini API key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "2d01fc21-0d22-079c-1965-bb5c21b4d486",
+      "name": "Store clip",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        -120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Prepare job').first().json.config.rendererUrl }}/ai-clips",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "agencyId",
+              "value": "={{ $('Prepare job').first().json.job.agencyId }}"
+            },
+            {
+              "name": "clipId",
+              "value": "={{ $('AI clip results').all()[$itemIndex].json.clipId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {
+          "timeout": 180000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 0
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ec2223cf-ec23-724b-8c32-3536e02ade03",
+      "name": "Back to concepts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -120
+      ],
+      "parameters": {
+        "jsCode": "// After the AI clip branch: continue the main flow with one item per concept again, so the\n// stock searches (and the index-aligned assembly) see exactly the items they expect.\nreturn $('Split concepts').all().map((item, i) => ({ json: item.json, pairedItem: { item: 0 } }));"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "86a803eb-11b1-85de-797a-1fe9c952a7d4",
+      "name": "Pexels videos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        220
+      ],
+      "parameters": {
+        "url": "https://api.pexels.com/videos/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.query }}"
+            },
+            {
+              "name": "orientation",
+              "value": "portrait"
+            },
+            {
+              "name": "size",
+              "value": "medium"
+            },
+            {
+              "name": "per_page",
+              "value": "6"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredPexels001",
+          "name": "Pexels API key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8af9fd41-4658-2745-5e8c-04f2454ae663",
+      "name": "Pixabay photos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        220
+      ],
+      "parameters": {
+        "url": "https://pixabay.com/api/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $('Split concepts').all()[$itemIndex].json.query }}"
+            },
+            {
+              "name": "image_type",
+              "value": "photo"
+            },
+            {
+              "name": "orientation",
+              "value": "vertical"
+            },
+            {
+              "name": "min_height",
+              "value": "1280"
+            },
+            {
+              "name": "safesearch",
+              "value": "true"
+            },
+            {
+              "name": "per_page",
+              "value": "6"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "tvlCredPixabay01",
+          "name": "Pixabay API key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e1e838f1-7d99-8eb8-d68a-e1326db65c2c",
+      "name": "Library media?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9efe7d6a-782a-7885-de55-411fee3af5fc",
+              "leftValue": "={{ ($('Prepare job').first().json.job.sourcing?.mode ?? 'StockOnly') !== 'StockOnly' && ($('Prepare job').first().json.job.sourcing?.assets?.length ?? 0) > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5949bfd4-5c43-6129-7077-69ba8db04a00",
+      "name": "Scene queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        120
+      ],
+      "parameters": {
+        "jsCode": "// One embedding query per concept (its stock keywords + destination), batched into a single\n// Gemini request. Only runs when the campaign may use the agency's own media library.\nconst { job, config } = $('Prepare job').first().json;\nconst concepts = $('Split concepts').all().map((i) => i.json);\n\nconst requests = concepts.map((c) => ({\n  model: `models/${config.embeddingModel}`,\n  content: { parts: [{ text: [job.destination, ...(c.searchKeywords ?? []), c.hook].filter(Boolean).join(', ') }] },\n  taskType: 'RETRIEVAL_QUERY',\n  outputDimensionality: config.embeddingDimensions,\n}));\n\nreturn [{ json: { embedRequest: { requests } } }];"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "e61d17f5-2b33-6a8a-7f95-a451d0d32b36",
+      "name": "Gemini: embed scenes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Prepare job').first().json.config.embeddingModel }}:batchEmbedContents",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.embedRequest) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredGemini001",
+          "name": "Gemini API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "aa4e485c-c8d8-8e22-d9a3-41cb6befe98e",
+      "name": "Assemble render jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        220
+      ],
+      "parameters": {
+        "jsCode": "// Picks media per concept and builds the Remotion render request.\n// The three inputs are index-aligned: each HTTP node emits exactly one item per concept\n// (failed searches emit an `error` item in place because they use \"continue on fail\").\n// Sourcing modes: StockOnly (Pexels/Pixabay), UserOnly (the agency's library), HybridBlend\n// (best-matching library media first, stock fills the remaining scenes).\nconst { job, config } = $('Prepare job').first().json;\nconst concepts = $('Split concepts').all().map((i) => i.json);\nconst pexels = $('Pexels videos').all().map((i) => i.json);\nconst pixabay = $('Pixabay photos').all().map((i) => i.json);\n\nconst MAX_CLIPS = 3;\nconst MAX_PHOTOS = 3;\nconst MAX_SCENES = 6;\n\nconst sourcing = job.sourcing ?? { mode: 'StockOnly', assets: [] };\n// For AiGenerated, these are the campaign's AI clips from earlier rounds (reused on reruns).\nconst library = sourcing.mode === 'StockOnly' ? [] : sourcing.assets ?? [];\n\n// AI clips made and stored in this round (AiGenerated only), index-aligned with their prompts.\nlet freshClips = [];\nif (sourcing.mode === 'AiGenerated') {\n  try {\n    const results = $('AI clip results').all().map((i) => i.json);\n    const stored = $('Store clip').all().map((i) => i.json);\n    freshClips = results\n      .map((r, k) => ({ ...r, stored: stored[k] }))\n      .filter((c) => c.made && c.stored?.url);\n  } catch {\n    // Branch didn't run (reusing earlier clips).\n  }\n}\n\n// Scene query embeddings (one per concept), when the embed step ran and succeeded.\nlet queryVectors = [];\ntry {\n  queryVectors = ($('Gemini: embed scenes').first().json.embeddings ?? []).map((e) => e.values);\n} catch {\n  // Not executed (stock only) — tag matching alone.\n}\n\nconst words = (text) =>\n  new Set(\n    String(text ?? '')\n      .toLowerCase()\n      .split(/[^\\p{L}\\p{N}]+/u)\n      .filter((w) => w.length > 2),\n  );\n\nfunction cosine(a, b) {\n  if (!a || !b || a.length !== b.length) return null;\n  let dot = 0, na = 0, nb = 0;\n  for (let i = 0; i < a.length; i++) {\n    dot += a[i] * b[i];\n    na += a[i] * a[i];\n    nb += b[i] * b[i];\n  }\n  return na && nb ? dot / Math.sqrt(na * nb) : null;\n}\n\n/** 0..1 relevance of a library asset to a concept: semantic similarity blended with tag overlap. */\nfunction relevance(asset, concept, index) {\n  const query = words([job.destination, ...(concept.searchKeywords ?? [])].join(' '));\n  const doc = words([asset.title, ...(asset.tags ?? []), asset.description].join(' '));\n  let hits = 0;\n  for (const w of query) if (doc.has(w)) hits++;\n  const overlap = query.size ? Math.min(1, hits / Math.min(4, query.size)) : 0;\n  const sim = cosine(queryVectors[index], asset.embedding);\n  // Gemini similarities for related travel footage sit around 0.55–0.8; stretch that to 0..1.\n  return sim === null ? overlap : 0.65 * Math.max(0, Math.min(1, (sim - 0.45) / 0.35)) + 0.35 * overlap;\n}\n\n/** Library media for one concept, best first; rotated by concept so drafts don't all open on the same shot. */\nfunction libraryMedia(concept, index) {\n  return library\n    .map((asset, order) => ({ asset, score: relevance(asset, concept, index), order }))\n    .sort((a, b) => b.score - a.score || ((a.order + index) % library.length) - ((b.order + index) % library.length))\n    .map(({ asset, score }) => ({\n      score,\n      media: {\n        type: asset.type,\n        url: asset.url,\n        width: asset.width ?? undefined,\n        height: asset.height ?? undefined,\n        durationSeconds: asset.durationSeconds ?? undefined,\n        credit: job.brandKit?.agencyName ?? '',\n      },\n    }));\n}\n\nconst errorText = (response) => {\n  const e = response?.error;\n  if (!e) return null;\n  return typeof e === 'string' ? e : (e.message ?? JSON.stringify(e));\n};\n\nfunction pexelsClips(response) {\n  return (response?.videos ?? [])\n    .map((video) => {\n      const file = (video.video_files ?? [])\n        .filter((f) => f.link && f.file_type === 'video/mp4' && f.height > f.width && f.width <= 1080)\n        .sort((a, b) => b.width - a.width)[0];\n      return file && {\n        type: 'video',\n        url: file.link,\n        width: file.width,\n        height: file.height,\n        durationSeconds: video.duration,\n        credit: `${video.user?.name ?? 'Unknown'} / Pexels`,\n        sourceUrl: video.url,\n      };\n    })\n    .filter(Boolean)\n    .slice(0, MAX_CLIPS);\n}\n\nfunction pixabayPhotos(response) {\n  return (response?.hits ?? [])\n    .filter((h) => h.imageHeight > h.imageWidth)\n    .map((h) => ({\n      type: 'image',\n      url: h.largeImageURL || h.webformatURL,\n      width: h.imageWidth,\n      height: h.imageHeight,\n      credit: `${h.user ?? 'Unknown'} / Pixabay`,\n      sourceUrl: h.pageURL,\n    }))\n    .slice(0, MAX_PHOTOS);\n}\n\n// Alternate clips and photos so the edit doesn't front-load one media type.\nfunction interleave(a, b) {\n  const out = [];\n  for (let i = 0; i < Math.max(a.length, b.length); i++) {\n    if (a[i]) out.push(a[i]);\n    if (b[i]) out.push(b[i]);\n  }\n  return out;\n}\n\n// Reel soundtrack. \"Track\": the agency's chosen track. \"Auto\": the agency's track for the idea's\n// mood (stable per campaign), else the renderer's built-in track for that mood, else any agency\n// track. \"None\": silent.\nconst music = job.music ?? { mode: 'Auto', tracks: [] };\nconst stablePick = (list) => list[[...job.campaignId].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % list.length];\nfunction musicFor(concept) {\n  const tracks = music.tracks ?? [];\n  if (music.mode === 'None') return { noMusic: true };\n  if (music.mode === 'Track' && tracks.length) return { musicUrl: tracks[0].url };\n  const matching = tracks.filter((t) => t.mood === concept.musicMood);\n  if (matching.length) return { musicUrl: stablePick(matching).url };\n  return tracks.length ? { fallbackMusicUrl: stablePick(tracks).url } : {};\n}\n\n// The agency's Reel sample sets the pace: fast = more, shorter scenes; slow = fewer, longer ones.\nconst reelSample = (job.samples ?? []).find((s) => s.format === 'Reel');\nconst reelPace = reelSample?.pace === 'fast' ? { scenes: MAX_SCENES, seconds: 15 }\n  : reelSample?.pace === 'slow' ? { scenes: 4, seconds: 24 }\n  : { scenes: MAX_SCENES, seconds: config.targetVideoSeconds };\n\nconst renderJobs = [];\nconst problems = [];\n\nconcepts.forEach((concept, i) => {\n  const stock = () => interleave(pexelsClips(pexels[i]), pixabayPhotos(pixabay[i]));\n  let media;\n  if (sourcing.mode === 'UserOnly') {\n    media = libraryMedia(concept, i).slice(0, MAX_SCENES).map((m) => m.media);\n  } else if (sourcing.mode === 'AiGenerated') {\n    // This round's AI clips open the video (earlier rounds' clips fill in), stock covers the rest\n    // and replaces any clip that couldn't be made.\n    const fresh = freshClips\n      .filter((c) => c.concept === concept.concept)\n      .map((c) => ({\n        type: 'video',\n        url: c.stored.url,\n        width: c.stored.width,\n        height: c.stored.height,\n        durationSeconds: c.stored.durationSeconds ?? undefined,\n        credit: 'AI-generated',\n      }));\n    const reused = libraryMedia(concept, i).map((m) => ({ ...m.media, credit: 'AI-generated' }));\n    media = [...[...fresh, ...reused].slice(0, 2), ...stock()].slice(0, MAX_SCENES);\n  } else if (sourcing.mode === 'HybridBlend' && library.length > 0) {\n    // Relevant library shots (at least the top two), then stock for the rest; a library shot opens the video.\n    const ranked = libraryMedia(concept, i);\n    const own = ranked.filter((m, k) => k < 2 || m.score >= 0.35).slice(0, 4).map((m) => m.media);\n    media = [...own, ...stock()].slice(0, MAX_SCENES);\n  } else {\n    media = stock();\n  }\n\n  if (media.length === 0) {\n    const upstream = [errorText(pexels[i]), errorText(pixabay[i])].filter(Boolean).join('; ');\n    const reason = sourcing.mode === 'UserOnly' ? ': no ready media in the library' : upstream ? `: ${upstream}` : ': no portrait results';\n    problems.push(`${concept.concept} (\"${concept.query}\")${reason}`);\n    return;\n  }\n\n  renderJobs.push({\n    json: { concept, format: 'Reel', renderRequest: request('Reel', 'TourPromo', concept.concept, {\n      hook: concept.hook,\n      captions: concept.onScreenText,\n      callToAction: concept.callToAction,\n      musicMood: concept.musicMood,\n      ...musicFor(concept),\n      targetDurationSeconds: reelPace.seconds,\n      media: media.slice(0, reelPace.scenes),\n    }) },\n  });\n});\n\n// The Reel jobs above are built for every concept; keep them only if Reels were requested, and\n// add one still job per requested image format. Stills keep the relevance order (a clip shows a frame).\nconst formats = job.formats?.length ? job.formats : ['Reel'];\nconst stillMedia = (media) => media;\n\n// A carousel needs at least two cards; build them from the reel copy if Gemini returned too few.\nconst carouselSlides = (c) =>\n  c.slides?.length >= 2\n    ? c.slides\n    : [\n        { kind: 'cover', title: c.imageHeadline || c.hook },\n        ...(c.onScreenText ?? []).slice(0, 3).map((t) => ({ kind: 'highlight', title: t })),\n        { kind: 'offer', title: job.itinerary.title, text: c.callToAction },\n      ];\n\nfunction request(format, composition, conceptName, props) {\n  return {\n    agencyId: job.agencyId,\n    campaignId: job.campaignId,\n    generationRound: job.generationRound,\n    concept: conceptName,\n    format,\n    composition,\n    props: {\n      brandKit: job.brandKit,\n      destination: job.destination,\n      title: job.itinerary.title,\n      durationDays: job.itinerary.durationDays,\n      priceFrom: job.itinerary.priceFrom,\n      currency: job.itinerary.currency,\n      priceBasis: job.itinerary.priceBasis === 'Total' ? 'Total' : 'PerPerson',\n      ...props,\n    },\n  };\n}\n\nconst allJobs = [];\nfor (const reel of renderJobs) {\n  const { concept } = reel.json;\n  const media = reel.json.renderRequest.props.media;\n  if (formats.includes('Reel')) allJobs.push(reel);\n\n  const still = (format, composition, extra) => ({\n    json: {\n      concept,\n      format,\n      renderRequest: request(format, composition, concept.concept, { callToAction: concept.callToAction, media: stillMedia(media), ...extra }),\n    },\n  });\n  if (formats.includes('ImagePost'))\n    allJobs.push(still('ImagePost', 'TourImagePost', { headline: concept.imageHeadline || concept.hook, bullets: concept.bullets }));\n  if (formats.includes('Carousel'))\n    allJobs.push(still('Carousel', 'TourCarouselSlide', { headline: concept.imageHeadline || concept.hook, slides: carouselSlides(concept) }));\n  if (formats.includes('Story'))\n    allJobs.push(still('Story', 'TourStory', { headline: concept.storyHeadline || concept.imageHeadline || concept.hook, callToAction: concept.storyCallToAction || concept.callToAction }));\n}\n// Quick formats first: an image renders in seconds, a Reel takes much longer. Each post is shown\n// in the studio as soon as it renders, so the user has something to review almost right away.\nconst RENDER_ORDER = ['ImagePost', 'Story', 'Carousel', 'Reel'];\nallJobs.sort((a, b) => RENDER_ORDER.indexOf(a.json.format) - RENDER_ORDER.indexOf(b.json.format)); // stable: concept order kept\nrenderJobs.length = 0;\nrenderJobs.push(...allJobs);\n\nif (renderJobs.length === 0) {\n  throw new Error(`No ${sourcing.mode === 'UserOnly' ? 'library' : 'stock'} media for any concept. ${problems.join(' | ')}`);\n}\n\nreturn renderJobs;"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b9c9b7a4-1cc7-0bbf-440e-3ec94aee7b7a",
+      "name": "Render each",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2860,
+        220
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "e2d987c8-f109-12bf-6ebf-b4d8ef83d5f3",
+      "name": "Current job",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        420
+      ],
+      "parameters": {
+        "jsCode": "// The render job this loop pass works on, passed through unchanged. Later loop steps read it as\n// $('Current job').first() (the loop node itself has two outputs, which makes it awkward to read).\nreturn [{ json: $input.first().json }];"
+      }
+    },
+    {
+      "id": "b121988d-3db4-383a-dcda-25eac69d089d",
+      "name": "Render video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3300,
+        420
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Prepare job').first().json.config.rendererUrl }}/renders",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.renderRequest) }}",
+        "options": {
+          "timeout": 900000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "24ec3713-3f9d-763e-e423-0128e1f603c0",
+      "name": "Post callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        420
+      ],
+      "parameters": {
+        "jsCode": "// Shared by the per-post and final callbacks: one render job + the renderer's answer → a post\n// (or null when that render failed, with the reason from renderFailure()).\n\n/** What a usable render of each format must contain. */\nconst renderComplete = (format, files) =>\n  format === 'Reel' ? files.some((f) => f.role === 'Video') : files.some((f) => f.role === 'Image');\n\nfunction renderFailure(result) {\n  const e = result?.error;\n  if (!e) return 'renderer returned no files';\n  return typeof e === 'string' ? e : (e.message ?? JSON.stringify(e));\n}\n\nfunction postFromRender({ concept: c, format = 'Reel' }, result) {\n  if (!Array.isArray(result?.files) || !renderComplete(format, result.files)) return null;\n  const headline =\n    format === 'Story' ? c.storyHeadline || c.imageHeadline || c.hook\n      : format === 'Reel' ? c.hook\n        : c.imageHeadline || c.hook;\n  return {\n    format,\n    concept: c.concept,\n    headline: String(headline).slice(0, 300),\n    caption: format === 'Story' ? '' : c.caption, // stories carry no caption on Instagram\n    hashtags: c.hashtags,\n    searchKeywords: c.searchKeywords,\n    aiScore: c.aiScore,\n    aiRationale: c.aiRationale,\n    durationSeconds: result.durationSeconds ? Math.round(result.durationSeconds) : null,\n    files: result.files.map((f) => ({\n      relativePath: f.relativePath,\n      contentType: f.contentType,\n      role: f.role,\n      order: f.order ?? 0,\n      width: f.width ?? null,\n      height: f.height ?? null,\n    })),\n  };\n}\n\n// Inside the render loop: the post that just rendered, for the post-ready callback, so the studio\n// shows it right away. A failed render sends `post: null` (the loop must always continue).\nconst { job } = $('Prepare job').first().json;\nconst renderJob = $('Current job').first().json;\nconst result = $input.first().json;\n\nreturn [{\n  json: {\n    payload: {\n      campaignId: job.campaignId,\n      generationRound: job.generationRound,\n      post: postFromRender(renderJob, result),\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "2ee2c6a2-1777-d1ff-aa61-87515acd09f5",
+      "name": "Sign post",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        420
+      ],
+      "parameters": {
+        "jsCode": "// Serializes the callback payload once and signs those exact bytes; the next HTTP node sends\n// `rawBody` verbatim (raw body mode), so the backend's HMAC check sees identical bytes.\nconst crypto = require('crypto');\n\nconst secret = $env.TRAVELAPP_WEBHOOK_HMAC_SECRET;\nif (!secret) throw new Error('TRAVELAPP_WEBHOOK_HMAC_SECRET is not set on the n8n container.');\n\nconst rawBody = JSON.stringify($input.first().json.payload);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n\nreturn [{ json: { rawBody, timestamp, signature } }];"
+      }
+    },
+    {
+      "id": "6980f516-7579-5ec7-f71a-f5f216134062",
+      "name": "POST post-ready",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3960,
+        420
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Prepare job').first().json.config.backendUrl }}/api/webhooks/n8n/post-ready",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-TravelApp-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-TravelApp-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a57ca861-02e0-a94f-1955-7f63efe32e86",
+      "name": "Keep render result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4180,
+        420
+      ],
+      "parameters": {
+        "jsCode": "// Back into the render loop: the renderer's answer (not the callback's), so the loop's \"done\"\n// output lists one render result per job for the final callback. Whatever post-ready answered.\nreturn [{ json: $('Render video').first().json }];"
+      }
+    },
+    {
+      "id": "07e13f0b-4dd6-558c-9345-9a8d1b3028b7",
+      "name": "Build callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        120
+      ],
+      "parameters": {
+        "jsCode": "// AI footage summary for the content-ready callback: clips made (billed) and the stored ones,\n// which the API turns into media-library assets. Empty when the round used no AI footage.\nfunction aiClipSummary() {\n  const seconds = $('Prepare job').first().json.job.sourcing?.ai?.clipSeconds ?? 5;\n  let results = [];\n  let stored = [];\n  try {\n    results = $('AI clip results').all().map((i) => i.json);\n    stored = $('Store clip').all().map((i) => i.json);\n  } catch {\n    return { aiClipsGenerated: 0, aiSecondsGenerated: 0, aiClips: [] };\n  }\n  const made = results.filter((r) => r.made).length;\n  const aiClips = results\n    .map((r, k) => ({ r, s: stored[k] }))\n    .filter(({ r, s }) => r.made && s?.relativePath)\n    .map(({ r, s }) => ({\n      relativePath: s.relativePath,\n      posterRelativePath: s.posterRelativePath ?? null,\n      width: s.width,\n      height: s.height,\n      durationSeconds: s.durationSeconds ?? null,\n      concept: r.concept,\n      prompt: r.prompt,\n      keywords: r.keywords ?? [],\n      url: s.url,\n    }));\n  return { aiClipsGenerated: made, aiSecondsGenerated: made * seconds, aiClips };\n}\n\n// Shared by the per-post and final callbacks: one render job + the renderer's answer → a post\n// (or null when that render failed, with the reason from renderFailure()).\n\n/** What a usable render of each format must contain. */\nconst renderComplete = (format, files) =>\n  format === 'Reel' ? files.some((f) => f.role === 'Video') : files.some((f) => f.role === 'Image');\n\nfunction renderFailure(result) {\n  const e = result?.error;\n  if (!e) return 'renderer returned no files';\n  return typeof e === 'string' ? e : (e.message ?? JSON.stringify(e));\n}\n\nfunction postFromRender({ concept: c, format = 'Reel' }, result) {\n  if (!Array.isArray(result?.files) || !renderComplete(format, result.files)) return null;\n  const headline =\n    format === 'Story' ? c.storyHeadline || c.imageHeadline || c.hook\n      : format === 'Reel' ? c.hook\n        : c.imageHeadline || c.hook;\n  return {\n    format,\n    concept: c.concept,\n    headline: String(headline).slice(0, 300),\n    caption: format === 'Story' ? '' : c.caption, // stories carry no caption on Instagram\n    hashtags: c.hashtags,\n    searchKeywords: c.searchKeywords,\n    aiScore: c.aiScore,\n    aiRationale: c.aiRationale,\n    durationSeconds: result.durationSeconds ? Math.round(result.durationSeconds) : null,\n    files: result.files.map((f) => ({\n      relativePath: f.relativePath,\n      contentType: f.contentType,\n      role: f.role,\n      order: f.order ?? 0,\n      width: f.width ?? null,\n      height: f.height ?? null,\n    })),\n  };\n}\n\n// Builds the content-ready callback once every render is done. Its input is the render loop's\n// \"done\" output: one renderer answer per job, in job order. Most posts already reached the API one\n// at a time (post-ready); this list repeats them all so nothing is lost if one of those failed.\n// Partial success still reports what rendered; zero renders reports a failure.\nconst { job } = $('Prepare job').first().json;\nconst jobs = $('Assemble render jobs').all().map((i) => i.json);\nconst renders = $input.all().map((i) => i.json);\n\nconst posts = [];\nconst failures = [];\n\njobs.forEach((renderJob, i) => {\n  const result = renders[i] ?? {};\n  const post = postFromRender(renderJob, result);\n  if (post) posts.push(post);\n  else failures.push(`${renderJob.concept.concept} ${renderJob.format ?? 'Reel'}: ${renderFailure(result)}`);\n});\n\nconst payload = {\n  campaignId: job.campaignId,\n  generationRound: job.generationRound,\n  succeeded: posts.length > 0,\n  error: failures.length > 0\n    ? `${posts.length > 0 ? 'Some renders failed' : 'All renders failed'}: ${failures.join('; ')}`.slice(0, 2000)\n    : null,\n  posts,\n  ...aiClipSummary(),\n};\n\nreturn [{ json: { payload } }];"
+      }
+    },
+    {
+      "id": "fee5964f-d63e-4536-e19f-7d693cebb18a",
+      "name": "Report failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        640
+      ],
+      "parameters": {
+        "jsCode": "// AI footage summary for the content-ready callback: clips made (billed) and the stored ones,\n// which the API turns into media-library assets. Empty when the round used no AI footage.\nfunction aiClipSummary() {\n  const seconds = $('Prepare job').first().json.job.sourcing?.ai?.clipSeconds ?? 5;\n  let results = [];\n  let stored = [];\n  try {\n    results = $('AI clip results').all().map((i) => i.json);\n    stored = $('Store clip').all().map((i) => i.json);\n  } catch {\n    return { aiClipsGenerated: 0, aiSecondsGenerated: 0, aiClips: [] };\n  }\n  const made = results.filter((r) => r.made).length;\n  const aiClips = results\n    .map((r, k) => ({ r, s: stored[k] }))\n    .filter(({ r, s }) => r.made && s?.relativePath)\n    .map(({ r, s }) => ({\n      relativePath: s.relativePath,\n      posterRelativePath: s.posterRelativePath ?? null,\n      width: s.width,\n      height: s.height,\n      durationSeconds: s.durationSeconds ?? null,\n      concept: r.concept,\n      prompt: r.prompt,\n      keywords: r.keywords ?? [],\n      url: s.url,\n    }));\n  return { aiClipsGenerated: made, aiSecondsGenerated: made * seconds, aiClips };\n}\n\n// Error branch: turns a failed step into a `succeeded: false` callback so the campaign moves\n// to Failed (retryable) instead of staying in Generating forever.\nconst { job } = $('Prepare job').first().json;\nconst e = $input.first().json.error;\n\n// HTTP node errors embed the API's whole (escaped) JSON response; keep just its message.\nfunction concise(text) {\n  const unescaped = String(text).replace(/\\\\\"/g, '\"').replace(/\\\\n/g, ' ');\n  const apiMessage = /\"message\":\\s*\"([^\"]+)\"/.exec(unescaped)?.[1];\n  const status = /^(\\d{3})\\b/.exec(String(text))?.[1];\n  return apiMessage ? `${status ? `HTTP ${status}: ` : ''}${apiMessage}` : String(text);\n}\n\nconst raw = typeof e === 'string' ? e : (e?.message ?? 'Unknown error');\nconst message = concise(raw);\nconst detail = typeof e === 'object' && e?.description && !raw.includes(e.description) ? ` - ${concise(e.description)}` : '';\nconst step = $prevNode?.name ?? 'Workflow';\n\nconst payload = {\n  campaignId: job.campaignId,\n  generationRound: job.generationRound,\n  succeeded: false,\n  error: `${step}: ${message}${detail}`.slice(0, 2000),\n  posts: [],\n  ...aiClipSummary(), // clips made before the failure are paid for: keep them\n};\n\nreturn [{ json: { payload } }];"
+      }
+    },
+    {
+      "id": "b535acbe-e1ff-63cd-28ea-208a2de77705",
+      "name": "Sign callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        120
+      ],
+      "parameters": {
+        "jsCode": "// Serializes the callback payload once and signs those exact bytes; the next HTTP node sends\n// `rawBody` verbatim (raw body mode), so the backend's HMAC check sees identical bytes.\nconst crypto = require('crypto');\n\nconst secret = $env.TRAVELAPP_WEBHOOK_HMAC_SECRET;\nif (!secret) throw new Error('TRAVELAPP_WEBHOOK_HMAC_SECRET is not set on the n8n container.');\n\nconst rawBody = JSON.stringify($input.first().json.payload);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n\nreturn [{ json: { rawBody, timestamp, signature } }];"
+      }
+    },
+    {
+      "id": "91f5a649-edee-93e9-2a9a-25d649777dbe",
+      "name": "POST content-ready",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Prepare job').first().json.config.backendUrl }}/api/webhooks/n8n/content-ready",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-TravelApp-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-TravelApp-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Webhook: generate": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 202",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 202": {
+      "main": [
+        [
+          {
+            "node": "Prepare job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare job": {
+      "main": [
+        [
+          {
+            "node": "Own AI model?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Own AI model?": {
+      "main": [
+        [
+          {
+            "node": "Sign AI request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini: concepts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign AI request": {
+      "main": [
+        [
+          {
+            "node": "Your AI model: concepts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Your AI model: concepts": {
+      "main": [
+        [
+          {
+            "node": "Split concepts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: concepts": {
+      "main": [
+        [
+          {
+            "node": "Split concepts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini: fallback model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: fallback model": {
+      "main": [
+        [
+          {
+            "node": "Split concepts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split concepts": {
+      "main": [
+        [
+          {
+            "node": "AI footage?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI footage?": {
+      "main": [
+        [
+          {
+            "node": "AI clip prompts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pexels videos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI clip prompts": {
+      "main": [
+        [
+          {
+            "node": "Omni: generate clip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Omni: generate clip": {
+      "main": [
+        [
+          {
+            "node": "AI clip results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI clip results": {
+      "main": [
+        [
+          {
+            "node": "Download clip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download clip": {
+      "main": [
+        [
+          {
+            "node": "Store clip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store clip": {
+      "main": [
+        [
+          {
+            "node": "Back to concepts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Back to concepts": {
+      "main": [
+        [
+          {
+            "node": "Pexels videos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pexels videos": {
+      "main": [
+        [
+          {
+            "node": "Pixabay photos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pixabay photos": {
+      "main": [
+        [
+          {
+            "node": "Library media?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Library media?": {
+      "main": [
+        [
+          {
+            "node": "Scene queries",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Assemble render jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scene queries": {
+      "main": [
+        [
+          {
+            "node": "Gemini: embed scenes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: embed scenes": {
+      "main": [
+        [
+          {
+            "node": "Assemble render jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble render jobs": {
+      "main": [
+        [
+          {
+            "node": "Render each",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render each": {
+      "main": [
+        [
+          {
+            "node": "Build callback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Current job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Current job": {
+      "main": [
+        [
+          {
+            "node": "Render video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render video": {
+      "main": [
+        [
+          {
+            "node": "Post callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post callback": {
+      "main": [
+        [
+          {
+            "node": "Sign post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign post": {
+      "main": [
+        [
+          {
+            "node": "POST post-ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST post-ready": {
+      "main": [
+        [
+          {
+            "node": "Keep render result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep render result": {
+      "main": [
+        [
+          {
+            "node": "Render each",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build callback": {
+      "main": [
+        [
+          {
+            "node": "Sign callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report failure": {
+      "main": [
+        [
+          {
+            "node": "Sign callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign callback": {
+      "main": [
+        [
+          {
+            "node": "POST content-ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

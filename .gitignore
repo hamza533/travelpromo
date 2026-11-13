@@ -1,0 +1,28 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# .NET
+bin/
+obj/
+.vs/
+*.user
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Renderer: mount point for the shared composition, and the local music library
+renderer/composition/
+renderer/audio/**/*
+!renderer/audio/README.md
+!renderer/audio/*/
+!renderer/audio/*/.gitkeep
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/

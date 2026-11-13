@@ -1,0 +1,25 @@
+# Development image only: source is bind-mounted at /app and run with `next dev` (Turbopack).
+ARG NODE_VERSION=22
+FROM node:${NODE_VERSION}-alpine
+
+# Recommended by Next.js for Alpine (glibc shims for some native/SWC binaries).
+RUN apk add --no-cache libc6-compat
+
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    # Bind mounts from Windows/macOS hosts don't deliver inotify events; poll instead.
+    WATCHPACK_POLLING=true \
+    CHOKIDAR_USEPOLLING=true
+
+WORKDIR /app
+
+# Pre-create the anonymous-volume mount points so they are owned by `node`, not root.
+RUN mkdir -p /app/node_modules /app/.next && chown -R node:node /app
+
+COPY docker/entrypoint.dev.sh /usr/local/bin/entrypoint.dev.sh
+# Strip CRLF in case the script was checked out on Windows.
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.dev.sh && chmod +x /usr/local/bin/entrypoint.dev.sh
+
+USER node
+
+EXPOSE 3000 9229
+ENTRYPOINT ["/usr/local/bin/entrypoint.dev.sh"]

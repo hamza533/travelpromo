@@ -1,0 +1,28 @@
+# Development image: source is bind-mounted at /app; the composition is mounted from the
+# frontend at /app/composition. Debian (not Alpine): Chrome Headless Shell needs glibc.
+ARG NODE_VERSION=22
+FROM node:${NODE_VERSION}-bookworm-slim
+
+# Shared libraries for Chrome Headless Shell (https://www.remotion.dev/docs/docker) plus one
+# fallback font, so text never renders as boxes if a Google Font fails to load. ffmpeg/ffprobe
+# normalize media-library uploads (Remotion's bundled binaries aren't meant for direct use).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates libnss3 libdbus-1-3 libatk1.0-0 libgbm-dev libasound2 libxrandr2 \
+      libxkbcommon-dev libxfixes3 libxcomposite1 libxdamage1 libatk-bridge2.0-0 \
+      libpango-1.0-0 libcairo2 libcups2 fonts-dejavu-core ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV CHOKIDAR_USEPOLLING=true
+
+WORKDIR /app
+
+# Pre-create volume mount points so they are owned by `node`, not root.
+RUN mkdir -p /app/node_modules /data/renders && chown -R node:node /app /data
+
+COPY docker/entrypoint.dev.sh /usr/local/bin/entrypoint.dev.sh
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.dev.sh && chmod +x /usr/local/bin/entrypoint.dev.sh
+
+USER node
+
+EXPOSE 3100
+ENTRYPOINT ["/usr/local/bin/entrypoint.dev.sh"]

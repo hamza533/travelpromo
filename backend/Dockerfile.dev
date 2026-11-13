@@ -1,0 +1,29 @@
+# Development image only: source is bind-mounted at /app and run with `dotnet watch`.
+# The production image (aspnet:10.0-alpine, non-root) is a separate multi-stage Dockerfile.
+FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine
+
+# curl/unzip: vsdbg installer + healthcheck. procps: full `ps` for VS Code's remote process picker.
+RUN apk add --no-cache curl unzip procps
+
+# Remote debugger (auto-selects the linux-musl build on Alpine).
+RUN curl -sSL https://aka.ms/getvsdbgsh | sh /dev/stdin -v latest -l /vsdbg
+
+RUN dotnet tool install --global dotnet-ef --version "10.*"
+
+ENV PATH="${PATH}:/root/.dotnet/tools" \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    # Bind mounts from Windows/macOS hosts don't deliver inotify events; poll instead.
+    DOTNET_USE_POLLING_FILE_WATCHER=true \
+    DOTNET_WATCH_RESTART_ON_RUDE_EDIT=true \
+    ASPNETCORE_ENVIRONMENT=Development \
+    ASPNETCORE_HTTP_PORTS=5000
+
+WORKDIR /app
+
+COPY docker/entrypoint.dev.sh /usr/local/bin/entrypoint.dev.sh
+# Strip CRLF in case the script was checked out on Windows.
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.dev.sh && chmod +x /usr/local/bin/entrypoint.dev.sh
+
+EXPOSE 5000
+ENTRYPOINT ["/usr/local/bin/entrypoint.dev.sh"]

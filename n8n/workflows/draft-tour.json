@@ -1,0 +1,474 @@
+{
+  "id": "tvlDraftTour0001",
+  "name": "TravelApp - Draft tour from text",
+  "active": false,
+  "nodes": [
+    {
+      "id": "b47c5db7-8c7b-65a8-859c-646c33bb96c4",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        0
+      ],
+      "parameters": {
+        "content": "## TravelApp - Draft tour from text\n\nCalled synchronously by the .NET API (`POST /webhook/draft-tour`, HMAC-signed); answers with `{ draft }` (200) or `{ error }` (422).\n\nGemini extracts title, destination, days, price, itinerary and highlights from the agency's notes. The user reviews the draft before generating.",
+        "width": 560,
+        "height": 220
+      }
+    },
+    {
+      "id": "6072092d-f6fb-9ef6-a994-87b595571d9d",
+      "name": "Webhook: draft tour",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        340
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "draft-tour",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "d2a3722a-e299-f255-d766-7777bf875b9a"
+    },
+    {
+      "id": "ff4c7cb2-e824-dddd-a94a-decc4a34276b",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        340
+      ],
+      "parameters": {
+        "jsCode": "// Verifies the backend's webhook signature (see backend WebhookSignature.cs):\n//   X-TravelApp-Signature = \"sha256=\" + hex(HMAC-SHA256(secret, `${timestamp}.${rawBody}`))\n// over the exact bytes received (Webhook node \"Raw Body\" option), then parses the JSON payload.\nconst crypto = require('crypto');\n\nconst MAX_CLOCK_SKEW_SECONDS = 300;\n\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\nconst timestamp = String(headers['x-travelapp-timestamp'] ?? '');\nconst signature = String(headers['x-travelapp-signature'] ?? '').toLowerCase();\nconst secret = $env.TRAVELAPP_WEBHOOK_HMAC_SECRET;\n\nif (!secret) throw new Error('TRAVELAPP_WEBHOOK_HMAC_SECRET is not set on the n8n container.');\nif (!item.binary?.data) throw new Error('Raw body missing: enable the Webhook node\\'s \"Raw Body\" option.');\n\nconst rawBody = await this.helpers.getBinaryDataBuffer(0, 'data');\n\nconst fresh = /^\\d+$/.test(timestamp) && Math.abs(Date.now() / 1000 - Number(timestamp)) <= MAX_CLOCK_SKEW_SECONDS;\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest('hex');\nconst valid = fresh\n  && expected.length === signature.length\n  && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));\n\nreturn [{ json: { valid, payload: valid ? JSON.parse(rawBody.toString('utf8')) : null } }];"
+      }
+    },
+    {
+      "id": "759dc376-3088-0e1f-4f29-dff78e62b6cc",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        340
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "82d05d45-05ce-b380-7eb6-1333d355126b",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "feef78f0-df3d-f858-8bfd-f1da715a3208",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        520
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"invalid signature\"}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "dcde8789-1972-7b47-62c8-93585c3634a2",
+      "name": "Prepare draft",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        240
+      ],
+      "parameters": {
+        "jsCode": "// Turns a free-text description (\"5 days Hunza, couples, from 45k PKR, Attabad lake boating…\")\n// into structured tour details the agency reviews before generating content.\nconst job = $input.first().json.payload;\n\n// ── Settings — edit here ──────────────────────────────────────────────────────\n// Extraction is easy and the user is waiting: the fast lite model first, the full model as fallback.\nconst config = {\n  geminiModel: 'gemini-flash-lite-latest',\n  geminiFallbackModel: 'gemini-flash-latest',\n};\n\nconst systemPrompt = `You extract tour package details for a travel agency from the agency's own notes.\nReturn only facts stated or clearly implied by the notes; never invent prices, dates, hotels or inclusions.\n- title: a short marketable package name (e.g. \"5 Days in Hunza\"), max 80 characters.\n- destination: \"Place, Country\", max 80 characters.\n- durationDays: number of days (integer 1-60), 0 if unknown.\n- priceFrom: the lowest price as a number, 0 if not given.\n- priceBasis: \"total\" when the notes price the whole package or group (e.g. \"for 4 people\", \"family package\n  total\", \"per couple\" counts as total for two); otherwise \"perPerson\".\n- currency: ISO 4217 code of the price (e.g. PKR, USD); use \"${job.defaultCurrency}\" if no price or currency is given.\n- itinerary: a clean day-by-day plan, one line per day starting \"Day N:\", from the notes only. If the\n  notes have no day-by-day plan, summarize what they say in 2-4 lines instead.\n- highlights: 3-8 short selling points, max 60 characters each.\n- targetAudience: who it's for if stated, else an empty string.\nWrite the itinerary and highlights in ${job.language}.`;\n\nconst geminiRequest = {\n  systemInstruction: { parts: [{ text: systemPrompt }] },\n  contents: [{ role: 'user', parts: [{ text: String(job.prompt).slice(0, 6000) }] }],\n  generationConfig: {\n    temperature: 0.2,\n    responseMimeType: 'application/json',\n    responseSchema: {\n      type: 'OBJECT',\n      properties: {\n        title: { type: 'STRING' },\n        destination: { type: 'STRING' },\n        durationDays: { type: 'INTEGER' },\n        priceFrom: { type: 'NUMBER' },\n        priceBasis: { type: 'STRING', format: 'enum', enum: ['perPerson', 'total'] },\n        currency: { type: 'STRING' },\n        itinerary: { type: 'STRING' },\n        highlights: { type: 'ARRAY', items: { type: 'STRING' } },\n        targetAudience: { type: 'STRING' },\n      },\n      required: ['title', 'destination', 'durationDays', 'priceFrom', 'priceBasis', 'currency', 'itinerary', 'highlights', 'targetAudience'],\n      propertyOrdering: ['title', 'destination', 'durationDays', 'priceFrom', 'priceBasis', 'currency', 'itinerary', 'highlights', 'targetAudience'],\n    },\n  },\n};\n\nreturn [{ json: { job, config, geminiRequest } }];"
+      }
+    },
+    {
+      "id": "967da2d7-5609-1675-46ec-849236ea1f4a",
+      "name": "Own AI model?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        770,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1dc161c3-1d45-8424-1ddc-777f4f1b9c20",
+              "leftValue": "={{ $('Prepare draft').first().json.job.useOwnModel === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "82be7642-3e97-b821-51c9-d38d4e352806",
+      "name": "Sign AI request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        40
+      ],
+      "parameters": {
+        "jsCode": "// The tour draft, from the agency's own AI model.\nconst { job: aiJob, geminiRequest: aiGeminiRequest } = $('Prepare draft').first().json;\nconst aiRequest = { agencyId: aiJob.agencyId, task: 'Draft', request: aiGeminiRequest };\n\n// The agency's own AI model: wraps the request this workflow would send to the built-in model and\n// signs it for the API's AI gateway, which calls the agency's provider with the agency's key\n// (the key never comes through n8n). Expects `aiRequest = { agencyId, task, request }` from the\n// file concatenated before this one.\nconst crypto = require('crypto');\n\nconst secret = $env.TRAVELAPP_WEBHOOK_HMAC_SECRET;\nif (!secret) throw new Error('TRAVELAPP_WEBHOOK_HMAC_SECRET is not set on the n8n container.');\n\nconst rawBody = JSON.stringify(aiRequest);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n\nreturn [{ json: { rawBody, timestamp, signature } }];"
+      }
+    },
+    {
+      "id": "03f7e95c-4a79-608d-0a82-1e5bdd8e8f5a",
+      "name": "Your AI model: draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        40
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRAVELAPP_BACKEND_URL || 'http://backend:5000' }}/api/webhooks/n8n/ai/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-TravelApp-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-TravelApp-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 70000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "3fac5b17-bd89-1770-3e02-a3ec7ef0e0a0",
+      "name": "Gemini: draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Prepare draft').first().json.config.geminiModel }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Prepare draft').first().json.geminiRequest) }}",
+        "options": {
+          "timeout": 40000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredGemini001",
+          "name": "Gemini API key"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 1,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e7f7a77c-5f45-93a6-cf4d-1a12404fbda0",
+      "name": "Gemini: fallback model",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Prepare draft').first().json.config.geminiFallbackModel }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Prepare draft').first().json.geminiRequest) }}",
+        "options": {
+          "timeout": 40000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredGemini001",
+          "name": "Gemini API key"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 1,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "543eee20-b424-24f5-ecb9-c59c05248467",
+      "name": "Parse draft",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        240
+      ],
+      "parameters": {
+        "jsCode": "// Validates Gemini's draft into the shape the API returns to the form (unknowns become null).\nconst { job } = $('Prepare draft').first().json;\nconst response = $input.first().json;\n\nconst text = (response.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('');\nlet d;\ntry {\n  d = JSON.parse(text);\n} catch {\n  throw new Error(\"The AI couldn't turn your notes into a tour. Try rewording them, or fill in the form yourself.\");\n}\n\nconst clean = (v, max) => String(v ?? '').trim().slice(0, max);\nconst days = Number.parseInt(d.durationDays, 10);\nconst price = Number(d.priceFrom);\nconst currency = clean(d.currency, 3).toUpperCase();\n\nconst draft = {\n  title: clean(d.title, 200) || null,\n  destination: clean(d.destination, 200) || null,\n  durationDays: days >= 1 && days <= 60 ? days : null,\n  priceFrom: Number.isFinite(price) && price > 0 ? Math.round(price * 100) / 100 : null,\n  currency: /^[A-Z]{3}$/.test(currency) ? currency : job.defaultCurrency,\n  // Only meaningful with a price; the form keeps its own choice otherwise.\n  priceBasis: Number.isFinite(price) && price > 0 ? (d.priceBasis === 'total' ? 'Total' : 'PerPerson') : null,\n  itinerary: clean(d.itinerary, 20000) || null,\n  highlights: (Array.isArray(d.highlights) ? d.highlights : []).map((h) => clean(h, 200)).filter(Boolean).slice(0, 10),\n  targetAudience: clean(d.targetAudience, 500) || null,\n};\n\nreturn [{ json: { draft } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "8ebd8822-ad38-06bc-1296-dc4513cf9c8d",
+      "name": "Respond draft",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        240
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ draft: $json.draft }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "98ae171c-f1c4-8535-bd66-9d1edf0e6654",
+      "name": "Respond error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        460
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ (() => { const raw = String($json.error?.message ?? '') + ' ' + String($json.error?.description ?? $json.error ?? ''); return JSON.stringify({ error: raw.includes('Your AI') ? raw.slice(0, 1000) : 'The AI is busy or could not read these notes. Try again in a minute, or fill the form yourself.', detail: raw.slice(0, 500) }); })() }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: draft tour": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Prepare draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare draft": {
+      "main": [
+        [
+          {
+            "node": "Own AI model?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Own AI model?": {
+      "main": [
+        [
+          {
+            "node": "Sign AI request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini: draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign AI request": {
+      "main": [
+        [
+          {
+            "node": "Your AI model: draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Your AI model: draft": {
+      "main": [
+        [
+          {
+            "node": "Parse draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: draft": {
+      "main": [
+        [
+          {
+            "node": "Parse draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini: fallback model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: fallback model": {
+      "main": [
+        [
+          {
+            "node": "Parse draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse draft": {
+      "main": [
+        [
+          {
+            "node": "Respond draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

@@ -1,0 +1,163 @@
+# TravelPromo
+
+Turns a tour package into three branded 9:16 promo videos (Adventure / Luxury / Value), lets the
+agency review and request revisions, then publishes the approved video to Facebook/Instagram and
+optionally creates a (paused) Meta ad.
+
+```
+Next.js 16 ──/api/backend/*──▶ .NET 10 API ──signed webhook──▶ n8n ──▶ Gemini · Pexels · Pixabay
+ (BFF, httpOnly JWT)            │  Postgres                    │
+                                ◀──── signed callbacks ────────┤──▶ Remotion renderer ──▶ MP4s
+                                                               └──▶ Meta Graph / Marketing API
+```
+
+| Service | URL | Code |
+|---|---|---|
+| Web app | http://localhost:3000 | `frontend/` (feature slices in `src/features/*`) |
+| API + docs | http://localhost:5000/scalar | `backend/` (Clean Architecture + vertical slices) |
+| n8n | http://localhost:5678 | `n8n/` (workflows built from `n8n/src`) |
+| Renderer | http://localhost:3100/health | `renderer/` (composition lives in `frontend/src/remotion`) |
+| Postgres | localhost:5432 | migrations in `backend/TravelApp.Infrastructure/Persistence/Migrations` |
+
+## Run
+
+```bash
+cp .env.example .env          # fill the REQUIRED secrets
+docker compose up -d --build
+docker compose exec backend dotnet ef database update --project TravelApp.Infrastructure --startup-project TravelApp.Api
+```
+
+Then import the n8n workflows and add API keys (see [n8n/README.md](n8n/README.md)), add music
+tracks if you want soundtracks ([renderer/audio/README.md](renderer/audio/README.md)), register at
+http://localhost:3000/register and set up your brand kit.
+
+Debugging: `.vscode/launch.json` attaches to the .NET API (pick the `TravelApp.Api` process) and
+the Next.js server (port 9229).
+
+## Notes
+
+- **Windows file watching.** Docker Desktop doesn't forward file events into bind mounts from
+  `C:\`, so .NET and Next.js poll (`DOTNET_USE_POLLING_FILE_WATCHER`, `NEXT_WATCH_POLL_INTERVAL_MS`).
+  Cloning into the WSL2 filesystem is faster; then set `NEXT_WATCH_POLL_INTERVAL_MS=0`.
+- **Hot reload of .NET signature changes** can leave `dotnet watch` in a bad state — `docker compose restart backend`.
+- **Meta publishing needs public media URLs.** Meta downloads videos/images from
+  `BACKEND_PUBLIC_URL/media/**`, so point `BACKEND_PUBLIC_URL` at a tunnel or domain that serves the
+  API before publishing for real. The app's own pages load media from `BACKEND_APP_URL`
+  (`http://localhost:5000` locally, the same domain in production), so a tunnel going down never
+  breaks previews. Logo addresses are built from the stored file on every request, never saved.
+- **Folders.** Tours, Media (photos & clips) and the Library each have one-level folders (`Folders` table,
+  `FolderId` on Tour/MediaAsset/Post; `/api/folders`, `?folder=<id>|unfiled` on the list endpoints). Drag a card
+  onto a folder chip or use its "Move to folder" menu; deleting a folder keeps its items (unfiled). Owners and
+  editors change folders; reviewers see them.
+- **Music.** Built-in tracks: drop 2–3 royalty-free files per mood into `renderer/audio/<mood>/` (git-ignored;
+  `GET renderer:3100/health` shows `musicTracks`). Agencies upload their own MP3/M4A tracks (Media → Music, mood
+  per track). A campaign's Reels use Automatic (agency track matching each idea's mood, else built-in, else any
+  agency track), one chosen track, or no music; tracks loop to the end of the video.
+- **Sample posts.** Settings → Sample posts holds one example per format (Reel video, image post, 2–5 carousel
+  images, story). The `analyze-sample` workflow (renderer `POST /samples/frames` → Gemini vision or the agency's
+  own model) stores style notes, text amount, pace and music mood; generation adds them to the prompt per format
+  (style only, never facts) and a Reel's pace sets its scene count and length. A campaign can use its own sample
+  per format (uploaded in the builder, attached on create; unused ones are deleted after 24 h).
+- **Dialogs** keep their header and footer fixed; put the content in `DialogBody` (the only part that scrolls).
+- **Drafts appear as they render.** The generate workflow renders one post at a time (images first,
+  Reels last) and sends each to `POST /api/webhooks/n8n/post-ready`; the studio shows it right away
+  with an "N of M ready" bar. `content-ready` still lists every post (duplicates are skipped) and
+  completes the round. The main Gemini model gets one 30 s try, then the lighter fallback model
+  takes over with retries.
+- **Remotion licensing.** Remotion is free for individuals and companies of up to 3 people;
+  larger companies need a [Company License](https://www.remotion.dev/license) (then set
+  `REMOTION_LICENSE_KEY`). The Player's `acknowledgeRemotionLicense` prop is intentionally not set.
+- **MediatR** is pinned to 12.5.0, the last Apache-2.0 release.
+- **Media & storage.** Uploads (logos) live in the `media` volume and are served by the API at
+  `BACKEND_PUBLIC_URL/media/**` (unguessable names, public so Meta can fetch them). Every stored file
+  is a `MediaFile` row; their sum is the agency's usage against `STORAGE_QUOTA_BYTES` (per-agency
+  override: `Agencies.StorageQuotaBytes`). When full, new generations are refused with 409 `storage_full`.
+- **Posts, library and publishing.** Each generation round produces draft `Post`s (one per
+  format × concept). "Save to library" keeps them; deleting a post deletes its files and frees quota.
+  Publishing creates a `Publication` (post → Page's Facebook/Instagram, optional paused ad), either
+  now or at a time in the agency's time zone. A background scheduler in the API dispatches due
+  publications every 30 s (retries a failed dispatch once, times out silent workflows after 30 min);
+  retrying a partly published one only redoes the platforms that failed.
+- **Tours and media library.** `/tours` is the reusable tour catalog; campaigns copy a tour's
+  details when they start, so later edits never change generated content. `/media` holds the
+  agency's own photos (≤20 MB) and clips (≤500 MB). Each upload is normalized by the renderer
+  (H.264, ≤1920 px, ≤60 s, no audio, plus a poster frame), tagged by Gemini vision, and embedded. A
+  campaign's footage is **Stock**, **My media** (needs ≥3 ready items) or **Blend**. Embeddings are a
+  plain `real[]` column: matching runs in n8n over at most 60 candidates, so no pgvector (switching
+  the Alpine Postgres image to the Debian-based pgvector one would risk index corruption from the
+  different text collation).
+- **Formats.** A campaign produces any of **Reel** (9:16 MP4), **Image post** (4:5 JPEG),
+  **Carousel** (4–5 4:5 JPEG slides) and **Story** (9:16 JPEG, no caption): one post per format ×
+  concept. The stills are Remotion `<Still>` compositions in `frontend/src/remotion/stills.tsx`,
+  rendered with `renderStill`. They publish to Facebook (`/photos`, multi-photo `/feed`,
+  `/photo_stories`) and Instagram (image, `CAROUSEL`, `STORIES` containers). Paid ads (always
+  paused) work for Reels and image posts.
+- **AI tour drafts.** "Describe your tour" in the studio sends free text to the synchronous n8n
+  `draft-tour` workflow (Gemini, lite model first). The form is prefilled for review; nothing is
+  saved until you generate.
+- **Team roles.** Owner (everything, including the team), Editor (create, publish, spend, settings),
+  Reviewer (read, edit captions, save drafts, request revisions; no publishing, deleting or uploads).
+  The API checks the member's *current* role in the database on every request, so role changes and
+  removals apply immediately. Invites (Settings → Team) are single-use links valid for 7 days, stored
+  only as SHA-256 hashes; emails go to Mailpit in development (http://localhost:8025), and the owner
+  can always copy the link. Removed members keep their history and can be invited back.
+- **Facebook Login.** Create a Meta app, add Facebook Login for Business, set `META_APP_ID` /
+  `META_APP_SECRET` (optionally `META_LOGIN_CONFIG_ID`) and register the redirect URI
+  `{FRONTEND_PUBLIC_URL}/api/meta/oauth/callback`. "Continue with Facebook" exchanges the code for a
+  long-lived user token, lists your Pages (with Instagram) and ad accounts, and stores the Pages you
+  pick with the token encrypted. Also set these app callback URLs: deauthorize
+  `{BACKEND_PUBLIC_URL}/api/meta/deauthorize` and data deletion `{BACKEND_PUBLIC_URL}/api/meta/data-deletion`
+  (both verify Meta's `signed_request`). Every 6 hours the API asks Facebook whether stored tokens still
+  work and marks dead connections. Without an app, pasting a token still works (Advanced).
+- **Ads manager.** `/ads` lists the ads this app created (they're always created paused). Owners and
+  editors can activate one (campaign, ad set and ad are switched on, only after ticking a
+  spend confirmation), pause it, and change its daily budget or end date. Every change goes to Meta
+  first (`MetaGraphClient`, from the API, never n8n) and is then recorded in the ad's history
+  (`AdChanges`: who, what, when). "Refresh" re-reads status/budget from Meta; Meta stays the source
+  of truth. Needs the `ads_management` / `ads_read` permissions on the connection.
+- **Analytics.** `InsightsSyncService` checks hourly and pulls each agency's insights once a day
+  (posts published in the last 90 days: Facebook post, Instagram media and ad metrics); "Refresh from
+  Meta" on `/analytics` runs it on demand (at most every 10 minutes). Each item stores one lifetime
+  snapshot per day (`InsightSnapshots`); daily activity and period totals are differences between
+  days, so the dashboard compares this period with the one before. Meta keeps renaming organic
+  metrics, so the client asks for all metrics at once and falls back to one at a time, skipping
+  rejected ones (a missing metric shows as "—"). Per-post numbers are on the library detail page;
+  calendar chips show reach. Needs `read_insights` and `instagram_manage_insights` (reconnect Pages
+  connected before this was added).
+- **AI-generated footage (opt-in, paid).** Settings → Preferences → "Generative AI video" turns on
+  the studio's **AI-generated** footage option and sets a monthly clip limit (default 30). Google
+  retired Veo from the Gemini API on 2026-10-22, so clips come from **Gemini Omni Flash**
+  (`gemini-omni-1.2-flash`, 9:16, 5 s at 720p, about $0.07 per second, no free tier), called by n8n with
+  the same Gemini key. A generation makes up to 2 clips per concept (6 clips, about $2.10) for the
+  opening scenes; stock fills the rest and replaces any clip that fails. Clips are **reserved**
+  against the month's allowance before the round starts (a round can't overspend) and settled
+  when n8n reports what was actually made. Unmade clips are released, made ones count even if the
+  render later fails. The renderer strips the model's audio and stores the clips as media-library
+  assets marked **AI**, and revisions/retries of that campaign reuse them for free. Prices are
+  estimates (`AiFootage.PricePerSecondUsd`); Google's bill is authoritative.
+- **Price basis.** Every tour (and campaign) price is **per person** (default) or the **total
+  package**. The AI copy states it, the AI tour draft detects it from the notes, and every video
+  and image shows it ("from $899 / person" or "$1,800 total").
+- **Plain language in the app.** Users never see tool names, codes or raw upstream errors. Stored
+  errors are translated at the API edge (`Application/Common/FriendlyErrors.cs`; the raw text stays
+  in the database and logs), `GlobalExceptionHandler` only sends customer-written details, and
+  `npm run lint` runs `frontend/scripts/check-copy.mjs`, which fails on technical words in UI text.
+- **Own AI model (bring your own key).** Settings → AI model (Owner only) lets an agency use its own
+  account with OpenAI, Anthropic (Claude, via the official SDK), Google Gemini, Mistral, DeepSeek,
+  xAI, OpenRouter, Groq, or any OpenAI-compatible service (custom address) for captions/post copy,
+  tour drafts and/or media tagging. Unset jobs keep the built-in AI; library matching and AI video
+  clips always do. The key is encrypted, write-only and never leaves the API: n8n sends the same
+  request it would send to the built-in model to the signed gateway
+  `POST /api/webhooks/n8n/ai/generate`, which calls the provider and answers in the built-in model's
+  response shape. Custom addresses must be public `https` (DNS-checked on every connection);
+  `Ai__AllowPrivateEndpoints=true` is for local development only (e.g. a model running on your machine).
+- **Testing Meta calls locally.** `Meta__GraphBaseUrl` (default `https://graph.facebook.com`) can
+  point the backend at a local stand-in Graph server through a compose override, so ad and insights
+  flows can be exercised without sending anything to Meta.
+- **UI.** Home is the calendar (`/calendar`): drag a saved post onto a day to schedule it, drag a
+  scheduled item to move it (`PATCH /api/publications/{id}`). Campaigns live in the Create studio
+  (`/create`, old `/campaigns/*` links redirect). Colors come from one tone map,
+  `frontend/src/lib/tones.ts` (format, status and section hues), used by `IconTile`, `ToneBadge` and
+  `EmptyState`. Charts follow one rule set: single-series columns with a hover/focus tooltip and a
+  table view, and validated channel colors (Facebook blue, Instagram magenta, ads yellow).
+- **Tests:** `docker compose exec backend dotnet test TravelApp.Domain.Tests`.

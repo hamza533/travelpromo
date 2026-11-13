@@ -1,0 +1,98 @@
+### Works with VS Code "REST Client" or Visual Studio. Run top to bottom.
+@api = http://localhost:5000/api
+
+### Register an agency (returns accessToken)
+# @name register
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{
+  "agencyName": "Sunrise Tours",
+  "fullName": "Test Organizer",
+  "email": "organizer@example.test",
+  "password": "ChangeMe123"
+}
+
+### Login
+# @name login
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "organizer@example.test",
+  "password": "ChangeMe123"
+}
+
+@token = {{login.response.body.accessToken}}
+
+### Brand kit
+GET {{api}}/brand-kit
+Authorization: Bearer {{token}}
+
+###
+PUT {{api}}/brand-kit
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "logoUrl": "https://placehold.co/400x400/png",
+  "primaryColor": "#0F766E",
+  "secondaryColor": "#F59E0B",
+  "accentColor": "#FFFFFF",
+  "fontFamily": "Playfair Display"
+}
+
+### Create a campaign -> 202 Accepted. Fails over to status "Failed" until the n8n workflow (Phase 3) is active.
+# @name create
+POST {{api}}/campaigns
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "title": "7 Days in Bali",
+  "destination": "Bali, Indonesia",
+  "durationDays": 7,
+  "priceFrom": 899,
+  "currency": "USD",
+  "itinerary": "Day 1: Arrival in Seminyak. Day 2: Ubud rice terraces and monkey forest. Day 3: Mount Batur sunrise trek...",
+  "highlights": ["Sunrise volcano trek", "Private villa with pool", "Nusa Penida day trip"],
+  "targetAudience": "Couples aged 25-40"
+}
+
+@campaignId = {{create.response.body.id}}
+
+### Poll campaign status
+GET {{api}}/campaigns/{{campaignId}}
+Authorization: Bearer {{token}}
+
+### Retry a Failed campaign
+POST {{api}}/campaigns/{{campaignId}}/retry
+Authorization: Bearer {{token}}
+
+### List campaigns
+GET {{api}}/campaigns
+Authorization: Bearer {{token}}
+
+### ── Team ── Invite a reviewer (owner only). The response has the one-time inviteUrl; the email lands in Mailpit (http://localhost:8025).
+# @name invite
+POST {{api}}/team/invitations
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "email": "reviewer@example.test",
+  "role": "Reviewer"
+}
+
+### Accept it (paste the token from inviteUrl .../invite/<token>). Test reviewer account:
+POST {{api}}/auth/invitations/PASTE_TOKEN/accept
+Content-Type: application/json
+
+{
+  "fullName": "Test Reviewer",
+  "password": "Review3r123"
+}
+
+### Team members and pending invitations
+GET {{api}}/team
+Authorization: Bearer {{token}}

@@ -1,0 +1,267 @@
+# TravelApp — local development stack
+#
+#   cp .env.example .env      # then fill in the required secrets
+#   docker compose up -d --build
+#   docker compose ps         # every service should report (healthy)
+#
+# All host ports bind to 127.0.0.1 only. The Node inspector (9229) in particular
+# allows arbitrary code execution and must never be reachable from your LAN.
+
+name: travelapp
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: travelapp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # Runs only when postgres_data is empty (first boot). Creates the n8n database.
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [travel-net]
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-latest}
+    container_name: travelapp-n8n
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: ${POSTGRES_USER}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+      # Encrypts credentials stored in n8n. Losing it means re-entering every credential.
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      N8N_WEBHOOK_URL: http://localhost:5678/
+      GENERIC_TIMEZONE: ${TZ:-UTC}
+      TZ: ${TZ:-UTC}
+      N8N_RUNNERS_ENABLED: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      # Code nodes: `crypto` for HMAC signing; long task timeout because Meta video processing is polled.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      N8N_RUNNERS_TASK_TIMEOUT: "900"
+      # Workflows read the TRAVELAPP_* values below via $env.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      TRAVELAPP_WEBHOOK_HMAC_SECRET: ${N8N_WEBHOOK_HMAC_SECRET:?set N8N_WEBHOOK_HMAC_SECRET in .env}
+      TRAVELAPP_BACKEND_URL: http://backend:5000
+      TRAVELAPP_RENDERER_URL: http://renderer:3100
+      TRAVELAPP_META_GRAPH_VERSION: ${META_GRAPH_API_VERSION:-v24.0}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      # Workflow + placeholder-credential JSON for `n8n import:*` (see n8n/README.md).
+      - ./n8n:/opt/travelapp:ro
+    ports:
+      - "127.0.0.1:5678:5678"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks: [travel-net]
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    container_name: travelapp-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      n8n:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: 5000
+      # GSS encryption off: no Kerberos on the internal network, and Alpine lacks libgssapi.
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};GSS Encryption Mode=Disable
+      # API-only project: skip dotnet watch's static web asset / browser-refresh handling.
+      DOTNET_WATCH_SUPPRESS_STATIC_FILE_HANDLING: "true"
+      DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH: "true"
+      Jwt__Issuer: ${JWT_ISSUER:-travelapp-api}
+      Jwt__Audience: ${JWT_AUDIENCE:-travelapp-web}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
+      Jwt__AccessTokenMinutes: ${JWT_ACCESS_TOKEN_MINUTES:-60}
+      N8n__BaseUrl: http://n8n:5678
+      N8n__GenerateWebhookPath: /webhook/generate-tour-promo
+      N8n__PublishWebhookPath: /webhook/publish-to-meta
+      N8n__HmacSecret: ${N8N_WEBHOOK_HMAC_SECRET}
+      # Facebook Login. The OAuth redirect URI is {FRONTEND_PUBLIC_URL}/api/meta/oauth/callback —
+      # add exactly that under "Valid OAuth Redirect URIs" in the Meta app.
+      Meta__AppId: ${META_APP_ID:-}
+      Meta__AppSecret: ${META_APP_SECRET:-}
+      Meta__LoginConfigId: ${META_LOGIN_CONFIG_ID:-}
+      Meta__GraphVersion: ${META_GRAPH_API_VERSION:-v24.0}
+      App__FrontendUrl: ${FRONTEND_PUBLIC_URL:-http://localhost:3000}
+      # Team invitations: Mailpit catches everything in development (http://localhost:8025).
+      Email__SmtpHost: ${SMTP_HOST:-mailpit}
+      Email__SmtpPort: ${SMTP_PORT:-1025}
+      Email__From: ${EMAIL_FROM:-no-reply@travelpromo.local}
+      Cors__AllowedOrigins__0: http://localhost:3000
+      # Data Protection keys encrypt Meta OAuth tokens at rest — they must survive container rebuilds.
+      DataProtection__ApplicationName: TravelApp
+      DataProtection__KeysPath: /var/dataprotection-keys
+      # Agency media (logos, renders) — served by the API at /media/**. Facebook and the workflows
+      # fetch it from the public address; the app's own pages from the app address, so a local
+      # tunnel going down or changing never breaks thumbnails and previews.
+      Media__RootPath: /data/media
+      Media__PublicBaseUrl: ${BACKEND_PUBLIC_URL:-http://localhost:5000}
+      Media__AppBaseUrl: ${BACKEND_APP_URL:-http://localhost:5000}
+      Storage__DefaultQuotaBytes: ${STORAGE_QUOTA_BYTES:-2147483648}
+    volumes:
+      - ./backend:/app
+      # Keep container (Linux) build output separate from host (Windows/IDE) build output.
+      - /app/TravelApp.Domain/bin
+      - /app/TravelApp.Domain/obj
+      - /app/TravelApp.Application/bin
+      - /app/TravelApp.Application/obj
+      - /app/TravelApp.Infrastructure/bin
+      - /app/TravelApp.Infrastructure/obj
+      - /app/TravelApp.Api/bin
+      - /app/TravelApp.Api/obj
+      - /app/TravelApp.Domain.Tests/bin
+      - /app/TravelApp.Domain.Tests/obj
+      - nuget_cache:/root/.nuget/packages
+      - dataprotection_keys:/var/dataprotection-keys
+      - media:/data/media
+    ports:
+      - "127.0.0.1:5000:5000"
+    # vsdbg attaches via `docker exec` + ptrace.
+    cap_add: [SYS_PTRACE]
+    healthcheck:
+      # /tmp/bootstrap-idle exists while the solution hasn't been scaffolded yet (see entrypoint).
+      test: ["CMD-SHELL", "test -f /tmp/bootstrap-idle || curl -fsS http://127.0.0.1:5000/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+    networks: [travel-net]
+
+  # Development mail catcher: SMTP on mailpit:1025 inside the network, web UI on localhost:8025.
+  mailpit:
+    image: axllent/mailpit:v1.27
+    container_name: travelapp-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks: [travel-net]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: travelapp-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+    environment:
+      # The browser never calls the API directly: Next.js route handlers (/api/backend/*) proxy
+      # to it over the internal network and attach the JWT from an httpOnly cookie.
+      API_INTERNAL_BASE_URL: http://backend:5000
+      # Turbopack file watching on a Windows/macOS bind mount needs polling; set to 0 on WSL2/Linux.
+      NEXT_WATCH_POLL_INTERVAL_MS: ${NEXT_WATCH_POLL_INTERVAL_MS:-1000}
+    volumes:
+      - ./frontend:/app
+      # Linux node_modules and build cache live in the container, never on the host.
+      - /app/node_modules
+      - /app/.next
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:9229:9229"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/bootstrap-idle || node -e \"fetch('http://127.0.0.1:3000/').then(()=>process.exit(0),()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+    networks: [travel-net]
+
+  renderer:
+    build:
+      context: ./renderer
+      dockerfile: Dockerfile.dev
+    container_name: travelapp-renderer
+    restart: unless-stopped
+    environment:
+      PORT: 3100
+      COMPOSITION_ENTRY: /app/composition/index.ts
+      # Renders are written into the media volume shared with the API, which serves them at
+      # ${BACKEND_PUBLIC_URL}/media/** and counts them toward the agency's storage quota.
+      MEDIA_ROOT: /data/media
+      LEGACY_RENDERS_DIR: /data/renders
+      AUDIO_DIR: /app/audio
+      RENDER_CONCURRENCY: ${RENDER_CONCURRENCY:-}
+      REMOTION_LICENSE_KEY: ${REMOTION_LICENSE_KEY:-}
+      # Logos and other agency media are served by the API; reach it over the internal network.
+      BACKEND_PUBLIC_URL: ${BACKEND_PUBLIC_URL:-http://localhost:5000}
+      BACKEND_INTERNAL_URL: http://backend:5000
+    volumes:
+      - ./renderer:/app
+      - /app/node_modules
+      # The composition is shared with the frontend (Player previews render the same code).
+      - ./frontend/src/remotion:/app/composition:ro
+      - media:/data/media
+      # Renders from before media storage existed (read-only; served for old posts).
+      - renders:/data/renders:ro
+    ports:
+      - "127.0.0.1:3100:3100"
+    # Chrome uses /dev/shm heavily; Docker's 64 MB default crashes renders.
+    shm_size: 1gb
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 180s
+    networks: [travel-net]
+
+  # Public address for local testing with Facebook/Instagram (they download post media from it).
+  # Uses your free ngrok account's fixed domain, so the address never changes. Opt-in:
+  #   docker compose --profile tunnel up -d
+  # Needs NGROK_AUTHTOKEN and NGROK_DOMAIN in .env, and BACKEND_PUBLIC_URL=https://{NGROK_DOMAIN}.
+  # Not for production (there the API has its own domain).
+  tunnel:
+    image: ngrok/ngrok:latest
+    container_name: travelapp-tunnel-ngrok
+    restart: unless-stopped
+    profiles: [tunnel]
+    command: ["http", "backend:5000", "--url=https://${NGROK_DOMAIN:-set-NGROK_DOMAIN-in-.env}", "--log=stdout"]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    depends_on:
+      backend:
+        condition: service_started
+    networks: [travel-net]
+
+networks:
+  travel-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  n8n_data:
+  nuget_cache:
+  dataprotection_keys:
+  renders:
+  media:

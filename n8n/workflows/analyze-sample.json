@@ -1,0 +1,594 @@
+{
+  "id": "tvlSample0000001",
+  "name": "TravelApp - Analyze sample post",
+  "active": false,
+  "nodes": [
+    {
+      "id": "ab520914-d0f0-a077-7df2-baa70efa9d53",
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        0
+      ],
+      "parameters": {
+        "content": "## TravelApp - Analyze sample post\n\nTriggered by the .NET API after an agency uploads an example post (`POST /webhook/analyze-sample`, HMAC-signed).\n\nRenderer samples frames (and counts cuts in a video) -> Gemini vision (or the agency's own model) describes the style: notes, text amount, pace, music mood -> signed callback to `/api/webhooks/n8n/sample-analyzed`. New posts of that format follow the style, never the facts.",
+        "width": 560,
+        "height": 240
+      }
+    },
+    {
+      "id": "b79687dc-077d-8324-9927-7adc8054bac3",
+      "name": "Webhook: analyze sample",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        340
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "analyze-sample",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "340dd408-5368-7fb8-94fe-5d41bdc924f9"
+    },
+    {
+      "id": "acfa6b58-9127-cd28-524a-ce23e0e0ced4",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        340
+      ],
+      "parameters": {
+        "jsCode": "// Verifies the backend's webhook signature (see backend WebhookSignature.cs):\n//   X-TravelApp-Signature = \"sha256=\" + hex(HMAC-SHA256(secret, `${timestamp}.${rawBody}`))\n// over the exact bytes received (Webhook node \"Raw Body\" option), then parses the JSON payload.\nconst crypto = require('crypto');\n\nconst MAX_CLOCK_SKEW_SECONDS = 300;\n\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\nconst timestamp = String(headers['x-travelapp-timestamp'] ?? '');\nconst signature = String(headers['x-travelapp-signature'] ?? '').toLowerCase();\nconst secret = $env.TRAVELAPP_WEBHOOK_HMAC_SECRET;\n\nif (!secret) throw new Error('TRAVELAPP_WEBHOOK_HMAC_SECRET is not set on the n8n container.');\nif (!item.binary?.data) throw new Error('Raw body missing: enable the Webhook node\\'s \"Raw Body\" option.');\n\nconst rawBody = await this.helpers.getBinaryDataBuffer(0, 'data');\n\nconst fresh = /^\\d+$/.test(timestamp) && Math.abs(Date.now() / 1000 - Number(timestamp)) <= MAX_CLOCK_SKEW_SECONDS;\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest('hex');\nconst valid = fresh\n  && expected.length === signature.length\n  && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));\n\nreturn [{ json: { valid, payload: valid ? JSON.parse(rawBody.toString('utf8')) : null } }];"
+      }
+    },
+    {
+      "id": "af94625b-db44-db7e-c4ce-64fa2bf5067b",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        340
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "982edff2-9d30-acc8-2024-73ddca553001",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1e774124-6a1f-3830-1042-0b19d5cfe88c",
+      "name": "Respond 202",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        240
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\":true}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "414028a2-512f-3190-5ed7-e626d4138895",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        460
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"invalid signature\"}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "54bde9ec-8173-5ecc-9464-dfafba29acb6",
+      "name": "Prepare sample",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        240
+      ],
+      "parameters": {
+        "jsCode": "// Job payload from the backend (a sample post to read) + settings.\nconst job = $input.first().json.payload;\n\n// ── Settings — edit here ──────────────────────────────────────────────────────\nconst config = {\n  geminiModel: 'gemini-flash-latest',\n  geminiFallbackModel: 'gemini-flash-lite-latest',\n  rendererUrl: $env.TRAVELAPP_RENDERER_URL || 'http://renderer:3100',\n  backendUrl: $env.TRAVELAPP_BACKEND_URL || 'http://backend:5000',\n};\n\nconst framesRequest = {\n  agencyId: job.agencyId,\n  sampleId: job.sampleId,\n  mediaType: job.mediaType,\n  relativePaths: job.relativePaths,\n};\n\nreturn [{ json: { job, config, framesRequest } }];"
+      }
+    },
+    {
+      "id": "c70cc300-f9c0-2d08-f64d-45f5d7229a35",
+      "name": "Sample frames",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Prepare sample').first().json.config.rendererUrl }}/samples/frames",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.framesRequest) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "6492c720-c9d8-9c63-11cc-e19c08c2a481",
+      "name": "Build vision request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        240
+      ],
+      "parameters": {
+        "jsCode": "// Asks the AI to describe an example post's style (never its facts), so new posts of that format\n// can match it: hook and headline style, tone, text amount, emoji/hashtag use, call to action,\n// and for Reels the pace and the music mood.\nconst { job } = $('Prepare sample').first().json;\nconst sample = $input.first().json;\n\nconst FORMAT = {\n  Reel: 'a vertical short video (Instagram/Facebook Reel)',\n  ImagePost: 'a single feed image post',\n  Carousel: 'a carousel post (the images are its slides, in order)',\n  Story: 'a vertical Story image',\n};\nconst isReel = job.format === 'Reel';\nconst facts = [\n  isReel && sample.durationSeconds ? `The video is ${Math.round(sample.durationSeconds)} s long` : null,\n  isReel && sample.sceneCuts !== null && sample.sceneCuts !== undefined ? `with about ${sample.sceneCuts} hard cuts in its first minute` : null,\n].filter(Boolean).join(' ');\n\nconst prompt = `A travel agency likes this example of ${FORMAT[job.format] ?? 'a social post'} and wants its future posts in the same style. ${facts ? facts + '.' : ''}\n${isReel ? 'The images are frames sampled across the video.' : ''}\n${job.exampleCaption ? `Its caption was:\\n\"\"\"${String(job.exampleCaption).slice(0, 2200)}\"\"\"` : 'No caption was given.'}\n\nDescribe its STYLE so a copywriter and designer can match it, never its facts (places, prices and dates belong to the agency's own tours):\n- styleNotes: 4-8 short bullet-like sentences (max 900 characters in total) about the hook/headline style and length, tone of voice, how much text is on screen and where, emoji and hashtag use, the call to action, the visual mood and colours, and${isReel ? ' the pacing and how scenes change' : ' the layout'}.\n- textDensity: how much text is on the image(s): minimal, moderate or heavy.\n${isReel ? '- pace: fast (quick cuts, under 2 s per shot), medium or slow (calm, long shots).\\n- musicMood: the music mood that would fit it: upbeat, cinematic, chill, epic or romantic.' : ''}\nWrite in English, in plain words.`;\n\nconst properties = {\n  styleNotes: { type: 'STRING' },\n  textDensity: { type: 'STRING', format: 'enum', enum: ['minimal', 'moderate', 'heavy'] },\n  ...(isReel ? {\n    pace: { type: 'STRING', format: 'enum', enum: ['fast', 'medium', 'slow'] },\n    musicMood: { type: 'STRING', format: 'enum', enum: ['upbeat', 'cinematic', 'chill', 'epic', 'romantic'] },\n  } : {}),\n};\n\nconst visionRequest = {\n  contents: [{\n    role: 'user',\n    parts: [{ text: prompt }, ...(sample.frames ?? []).slice(0, 5).map((data) => ({ inline_data: { mime_type: 'image/jpeg', data } }))],\n  }],\n  generationConfig: {\n    temperature: 0.3,\n    responseMimeType: 'application/json',\n    responseSchema: { type: 'OBJECT', properties, required: Object.keys(properties) },\n  },\n};\n\nreturn [{ json: { visionRequest } }];"
+      }
+    },
+    {
+      "id": "fbc021d5-8ae1-0851-44a4-98cccbcd053b",
+      "name": "Own AI model?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1430,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c406a172-e9dc-6e50-b435-c70cf241c755",
+              "leftValue": "={{ $('Prepare sample').first().json.job.useOwnModel === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4edcf76b-d8fb-9bdf-a9cc-09b8c240b93e",
+      "name": "Sign AI request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        40
+      ],
+      "parameters": {
+        "jsCode": "// The style reading, from the agency's own AI model (when it's set for media tagging).\nconst { job: aiJob } = $('Prepare sample').first().json;\nconst aiRequest = { agencyId: aiJob.agencyId, task: 'Tagging', request: $('Build vision request').first().json.visionRequest };\n\n// The agency's own AI model: wraps the request this workflow would send to the built-in model and\n// signs it for the API's AI gateway, which calls the agency's provider with the agency's key\n// (the key never comes through n8n). Expects `aiRequest = { agencyId, task, request }` from the\n// file concatenated before this one.\nconst crypto = require('crypto');\n\nconst secret = $env.TRAVELAPP_WEBHOOK_HMAC_SECRET;\nif (!secret) throw new Error('TRAVELAPP_WEBHOOK_HMAC_SECRET is not set on the n8n container.');\n\nconst rawBody = JSON.stringify(aiRequest);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n\nreturn [{ json: { rawBody, timestamp, signature } }];"
+      }
+    },
+    {
+      "id": "23206a7c-873d-e365-ea42-cb728d049254",
+      "name": "Your AI model: read sample",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        40
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRAVELAPP_BACKEND_URL || 'http://backend:5000' }}/api/webhooks/n8n/ai/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-TravelApp-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-TravelApp-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a182f188-7b18-6ee9-05e9-5a0b300081e5",
+      "name": "Gemini: read sample",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Prepare sample').first().json.config.geminiModel }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.visionRequest) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredGemini001",
+          "name": "Gemini API key"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 1,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "dea2430d-aa49-dd5b-9248-f918e2eab51a",
+      "name": "Gemini: read sample (fallback)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Prepare sample').first().json.config.geminiFallbackModel }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Build vision request').first().json.visionRequest) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tvlCredGemini001",
+          "name": "Gemini API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c7c9c2e6-9936-5d40-9d62-5c4a42b07f1b",
+      "name": "Build callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        240
+      ],
+      "parameters": {
+        "jsCode": "// What the AI noticed, for the sample-analyzed callback. Any model answer that can't be read\n// reports a failure (the agency can try again or pick another file).\nconst { job } = $('Prepare sample').first().json;\nconst response = $input.first().json;\n\nconst cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : null);\nconst pick = (value, allowed) => (allowed.includes(String(value ?? '').toLowerCase()) ? String(value).toLowerCase() : null);\n\nlet analysis = null;\nlet problem = null;\ntry {\n  if (response.error) throw new Error(typeof response.error === 'string' ? response.error : (response.error.message ?? 'The AI step failed.'));\n  const text = response.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';\n  analysis = JSON.parse(text);\n  if (!analysis?.styleNotes || !String(analysis.styleNotes).trim()) throw new Error('The AI returned no style notes.');\n} catch (e) {\n  problem = e.message;\n}\n\nconst payload = analysis\n  ? {\n      sampleId: job.sampleId,\n      succeeded: true,\n      error: null,\n      styleNotes: String(analysis.styleNotes).trim().slice(0, 1500),\n      pace: cap(pick(analysis.pace, ['fast', 'medium', 'slow'])),\n      textDensity: cap(pick(analysis.textDensity, ['minimal', 'moderate', 'heavy'])),\n      musicMood: pick(analysis.musicMood, ['upbeat', 'cinematic', 'chill', 'epic', 'romantic']),\n    }\n  : { sampleId: job.sampleId, succeeded: false, error: `Couldn't read the sample's style: ${problem}`.slice(0, 2000) };\n\nreturn [{ json: { payload } }];"
+      }
+    },
+    {
+      "id": "a3d342f7-f6de-420a-bf1a-3b304969c2f6",
+      "name": "Report failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        480
+      ],
+      "parameters": {
+        "jsCode": "// The renderer couldn't open the sample: report it so the agency can try another file.\nconst { job } = $('Prepare sample').first().json;\nconst e = $input.first().json.error;\n\nfunction concise(text) {\n  const unescaped = String(text).replace(/\\\\\"/g, '\"').replace(/\\n/g, ' ');\n  return /\"(?:error|message)\":\\s*\"([^\"]+)\"/.exec(unescaped)?.[1] ?? String(text);\n}\n\nconst raw = typeof e === 'string' ? e : (e?.description ?? e?.message ?? 'Unknown error');\nreturn [{ json: { payload: { sampleId: job.sampleId, succeeded: false, error: `Couldn't open this sample: ${concise(raw)}`.slice(0, 2000) } } }];"
+      }
+    },
+    {
+      "id": "b0f96e95-c251-c396-721f-c2dd6650a808",
+      "name": "Sign callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        360
+      ],
+      "parameters": {
+        "jsCode": "// Serializes the callback payload once and signs those exact bytes; the next HTTP node sends\n// `rawBody` verbatim (raw body mode), so the backend's HMAC check sees identical bytes.\nconst crypto = require('crypto');\n\nconst secret = $env.TRAVELAPP_WEBHOOK_HMAC_SECRET;\nif (!secret) throw new Error('TRAVELAPP_WEBHOOK_HMAC_SECRET is not set on the n8n container.');\n\nconst rawBody = JSON.stringify($input.first().json.payload);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n\nreturn [{ json: { rawBody, timestamp, signature } }];"
+      }
+    },
+    {
+      "id": "18eaae9a-c6d5-bc39-3ead-cf85b0f0b52f",
+      "name": "POST sample-analyzed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        360
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Prepare sample').first().json.config.backendUrl }}/api/webhooks/n8n/sample-analyzed",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-TravelApp-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-TravelApp-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Webhook: analyze sample": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 202",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 202": {
+      "main": [
+        [
+          {
+            "node": "Prepare sample",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare sample": {
+      "main": [
+        [
+          {
+            "node": "Sample frames",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample frames": {
+      "main": [
+        [
+          {
+            "node": "Build vision request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build vision request": {
+      "main": [
+        [
+          {
+            "node": "Own AI model?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Own AI model?": {
+      "main": [
+        [
+          {
+            "node": "Sign AI request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini: read sample",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign AI request": {
+      "main": [
+        [
+          {
+            "node": "Your AI model: read sample",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Your AI model: read sample": {
+      "main": [
+        [
+          {
+            "node": "Build callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: read sample": {
+      "main": [
+        [
+          {
+            "node": "Build callback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini: read sample (fallback)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: read sample (fallback)": {
+      "main": [
+        [
+          {
+            "node": "Build callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build callback": {
+      "main": [
+        [
+          {
+            "node": "Sign callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report failure": {
+      "main": [
+        [
+          {
+            "node": "Sign callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign callback": {
+      "main": [
+        [
+          {
+            "node": "POST sample-analyzed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}
