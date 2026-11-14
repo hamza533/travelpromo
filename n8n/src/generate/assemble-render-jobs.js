@@ -105,19 +105,32 @@ const toMedia = (m, credit) => ({
   height: m.height ?? undefined,
   durationSeconds: m.durationSeconds ?? undefined,
   credit: credit ?? m.credit ?? '',
+  sourceUrl: m.sourceUrl ?? undefined, // where a stock item came from (attribution, audits)
 });
-const libraryMedia = (asset) => toMedia(asset, sourcing.mode === 'AiGenerated' ? 'AI-generated' : job.brandKit?.agencyName ?? '');
+const libraryMedia = (asset) => toMedia(asset, job.brandKit?.agencyName ?? '');
+
+/**
+ * Every post is vertical (4:5 or 9:16): a portrait shot keeps its subject, a wide landscape one gets
+ * its sides cropped away. A small nudge, so a near-equal portrait shot wins.
+ */
+const framing = (m) => (!m.width || !m.height ? 0 : m.height > m.width ? 0.03 : m.width / m.height > 1.3 ? -0.02 : 0);
 
 /** Per stop: the agency's library items (best first) and the stock results that really match it. */
 function rankStops(relax) {
   return scenes.map((scene, s) => {
     const stock = sourcing.mode === 'UserOnly' ? [] : candidates
       .filter((c) => c.sceneIndex === s)
-      .map((c) => ({ media: toMedia(c), score: stockScore(c, s, relax), own: false }))
+      .map((c) => {
+        // `score` (with the framing nudge) orders shots of one type; `fit` (meaning only) is what
+        // a clip is compared with a photo on, so landscape stock clips aren't pushed out of Reels.
+        const fit = stockScore(c, s, relax);
+        return { media: toMedia(c), fit, score: fit === null ? null : fit + framing(c), own: false };
+      })
       .filter((x) => x.score !== null)
       .sort((a, b) => b.score - a.score);
     const bestStock = stock[0]?.score ?? -1;
-    const own = library
+    // AI footage: the library holds this campaign's earlier AI clips; they open the Reel instead.
+    const own = sourcing.mode === 'AiGenerated' ? [] : library
       .map((asset) => ({ media: libraryMedia(asset), score: libraryScore(asset, s), own: true }))
       // My media: every item may fill a stop (ordered by fit). Blend: an item claims a stop when it's
       // relevant and fits about as well as the best stock result — or always when the agency chose
@@ -142,25 +155,36 @@ function pool(stop) {
   return sourcing.mode === 'HybridBlend' ? [...stop.own, ...stop.stock] : [...stop.own, ...stop.stock].sort((a, b) => b.score - a.score);
 }
 
-/**
- * One stop's media for idea i (the i-th best, so the three drafts differ), by Reel style.
- * `used` avoids showing the same shot twice in one post.
- */
-function pickFor(stop, i, style, used) {
+/** A stop's unused candidates, split by type. `used` keeps a shot from showing twice in one post. */
+function available(stop, used) {
   const all = pool(stop).filter((x) => !used.has(x.media.url));
-  const vids = all.filter((x) => x.media.type === 'video');
-  const pics = all.filter((x) => x.media.type === 'image');
-  const nth = (list) => (list.length ? list[i % list.length] : null);
-  // Video clips: a clip must fit the stop nearly as well as its best photo — a real photo of the
-  // place beats a generic clip of somewhere else.
-  const bestPhoto = Math.max(-1, ...pics.map((x) => x.score));
-  const fittingVids = vids.filter((x) => x.own || x.score >= bestPhoto - config.videoScoreMargin);
-  const choice = style === 'Videos' ? nth(fittingVids) ?? nth(pics)
-    : style === 'Photos' ? nth(pics)
-      : style === 'Stills' ? nth(pics) ?? nth(vids) // image posts: a photo, else a frame of a clip
-        : nth(all);
+  return { all, vids: all.filter((x) => x.media.type === 'video'), pics: all.filter((x) => x.media.type === 'image') };
+}
+
+/** The i-th best of a list (so the three drafts differ), marked used. */
+function take(list, i, used) {
+  const choice = list.length ? list[i % list.length] : null;
   if (choice) used.add(choice.media.url);
   return choice?.media ?? null;
+}
+
+/** One stop's media for idea i's Reel, by Reel footage style. */
+function pickReel(stop, i, style, used) {
+  const { all, vids, pics } = available(stop, used);
+  if (style === 'Photos') return take(pics, i, used);
+  if (style === 'BestMatch') return take(all, i, used);
+  // Video clips: a clip must fit the stop nearly as well as its best photo — a real photo of the
+  // place beats a generic clip of somewhere else.
+  const fitOf = (x) => x.fit ?? x.score;
+  const bestPhoto = Math.max(-1, ...pics.map(fitOf));
+  const fittingVids = vids.filter((x) => x.own || fitOf(x) >= bestPhoto - config.videoScoreMargin);
+  return take(fittingVids.length ? fittingVids : pics, i, used);
+}
+
+/** One stop's media for idea i's image posts: a photo, else a frame of a clip. */
+function pickStill(stop, i, used) {
+  const { vids, pics } = available(stop, used);
+  return take(pics.length ? pics : vids, i, used);
 }
 
 const errorNote = searchErrors.length ? ` (stock search: ${searchErrors[0]})` : '';
@@ -222,24 +246,33 @@ const jobs = [];
 const problems = [];
 
 concepts.forEach((concept, i) => {
-  // Reel: the stops in travel order; this round's AI clips (paid) open it.
+  // Reel: the stops in travel order. AI footage (paid) opens it: this round's clips for the idea,
+  // then the campaign's earlier clips — a revision or retry reuses those instead of paying again.
   const reelUsed = new Set();
   const opening = sourcing.mode === 'AiGenerated'
-    ? freshClips
-      .filter((c) => c.concept === concept.concept)
-      .map((c) => toMedia({ type: 'video', url: c.stored.url, width: c.stored.width, height: c.stored.height, durationSeconds: c.stored.durationSeconds }, 'AI-generated'))
-      .slice(0, 2)
+    ? [
+        ...freshClips
+          .filter((c) => c.concept === concept.concept)
+          .map((c) => toMedia({ type: 'video', url: c.stored.url, width: c.stored.width, height: c.stored.height, durationSeconds: c.stored.durationSeconds }, 'AI-generated')),
+        ...(library.length ? [...library.slice(i % library.length), ...library.slice(0, i % library.length)] : [])
+          .map((asset) => toMedia(asset, 'AI-generated')),
+      ].slice(0, 2)
     : [];
   opening.forEach((m) => reelUsed.add(m.url));
-  const reelMedia = [...opening, ...stops.map((stop) => pickFor(stop, i, reelStyle, reelUsed)).filter(Boolean)].slice(0, reelPace.scenes);
+  const reelMedia = [...opening, ...stops.map((stop) => pickReel(stop, i, reelStyle, reelUsed)).filter(Boolean)].slice(0, reelPace.scenes);
 
   // Stills: photos first (a clip shows one frame), starting at a different stop per idea.
   const stillUsed = new Set();
   const rotated = stops.length ? [...stops.slice(i % stops.length), ...stops.slice(0, i % stops.length)] : [];
-  const stillList = rotated.map((stop) => pickFor(stop, i, 'Stills', stillUsed)).filter(Boolean);
+  const stillList = rotated.map((stop) => pickStill(stop, i, stillUsed)).filter(Boolean);
 
   if (formats.includes('Reel')) {
-    if (reelMedia.length === 0) problems.push(`${concept.concept} Reel: no footage matched the itinerary${errorNote}`);
+    if (reelMedia.length === 0) {
+      const ownPhotos = library.some((a) => a.type === 'image');
+      problems.push(sourcing.mode === 'UserOnly' && reelStyle === 'Photos' && !ownPhotos
+        ? `${concept.concept} Reel: your chosen media has no photos (choose Video clips or Best match, or add photos)`
+        : `${concept.concept} Reel: no footage matched the itinerary${errorNote}`);
+    }
     else jobs.push({
       json: { concept, format: 'Reel', renderRequest: request('Reel', 'TourPromo', concept.concept, {
         hook: concept.hook,

@@ -29,6 +29,7 @@ internal sealed class PublicationScheduler(IServiceScopeFactory scopes, ILogger<
                 var dispatched = await sender.Send(new ProcessScheduledPublicationsCommand(), stoppingToken);
                 if (dispatched > 0) logger.LogInformation("Scheduler dispatched {Count} publication(s)", dispatched);
                 await sender.Send(new FailStaleMediaProcessingCommand(), stoppingToken);
+                await sender.Send(new TravelApp.Application.Features.Campaigns.FailStaleGenerationsCommand(), stoppingToken);
                 await sender.Send(new TravelApp.Application.Features.Samples.CleanUpSamplesCommand(), stoppingToken);
                 await sender.Send(new CheckMetaTokensCommand(), stoppingToken); // self-throttled to every 6 h
             }

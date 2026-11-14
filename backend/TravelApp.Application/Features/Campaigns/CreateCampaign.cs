@@ -70,6 +70,7 @@ internal sealed class CreateCampaignHandler(
         await generation.EnsureStorageForRoundAsync(agencyId, formats, cancellationToken);
         var pinned = request.PinnedMediaAssetIds ?? [];
         await generation.EnsureSourcingAsync(agencyId, request.SourcingMode, pinned, cancellationToken, request.SourceFolderId);
+        await generation.EnsureReelPhotosAsync(agencyId, request.SourcingMode, request.ReelStyle, formats, pinned, request.SourceFolderId, cancellationToken);
 
         if (request.MusicMode == MusicMode.Track
             && !await db.MusicTracks.AnyAsync(t => t.Id == request.MusicTrackId && t.AgencyId == agencyId, cancellationToken))

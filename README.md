@@ -41,6 +41,11 @@ the Next.js server (port 9229).
   - **Renderers:** several `renderer` copies sit behind `renderer-lb` (nginx, `infra/renderer-lb/nginx.conf`). Each renderer makes one post at a time, so "least connections" sends each new job to the least busy one, and a job is never retried on another renderer once it started.
   - **Sizing:** set `RENDERER_REPLICAS`, `N8N_WORKERS` and `N8N_WORKER_CONCURRENCY` in `.env`, then `docker compose up -d`. A renderer needs about 1–2 GB of memory while rendering.
   - **Tested:** two campaigns started together render side by side, finishing in about 3 min instead of about 6.
+  - **Safety:**
+    - Workers get 10 minutes to finish running jobs when stopped (`stop_grace_period`).
+    - A round that never reports back is closed after 60 minutes (`FailStaleGenerationsCommand`): its drafts are kept if some arrived, otherwise it's marked failed.
+    - Pixabay calls are paced (3 a second per step) and a refused search is retried, to stay within its 100-a-minute limit.
+    - "My media only" rounds skip stock searches.
   - **First start:** a new renderer copy installs its packages and browser, which takes a few minutes.
   - **Commands:** `docker compose exec renderer …` runs in copy 1 (`--index 2` for the second).
 

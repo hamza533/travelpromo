@@ -114,6 +114,9 @@ services:
     image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-latest}
     restart: unless-stopped
     command: ["worker", "--concurrency=${N8N_WORKER_CONCURRENCY:-10}"]
+    # Matches N8N_GRACEFUL_SHUTDOWN_TIMEOUT: Docker would otherwise kill a stopping worker after 10 s,
+    # cutting off a round mid-render.
+    stop_grace_period: 10m
     deploy:
       replicas: ${N8N_WORKERS:-2}
     depends_on:

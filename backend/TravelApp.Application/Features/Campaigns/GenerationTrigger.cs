@@ -60,6 +60,17 @@ internal sealed class GenerationTrigger(
                 $"“My media only” needs at least {MinUserOnlyAssets} ready photos or clips{(pinned.Count > 0 ? " among the ones you picked" : folderId is not null ? " in the chosen folder" : "")} (found {count}). Upload more, or choose Blend.")]);
     }
 
+    /// <summary>"My media only" photo Reels need at least one ready photo among the chosen media.</summary>
+    public async Task EnsureReelPhotosAsync(
+        Guid agencyId, SourcingMode mode, ReelStyle style, IReadOnlyCollection<PostFormat> formats,
+        IReadOnlyCollection<Guid> pinned, Guid? folderId, CancellationToken cancellationToken)
+    {
+        if (mode != SourcingMode.UserOnly || style != ReelStyle.Photos || !formats.Contains(PostFormat.Reel)) return;
+        if (!await ReadyAssets(agencyId, pinned, folderId).AnyAsync(a => a.Type == MediaAssetType.Photo, cancellationToken))
+            throw new ValidationException([new ValidationFailure("reelStyle",
+                "Your chosen media has no photos. Choose Video clips or Best match for the Reels, or add photos.")]);
+    }
+
     /// <summary>Ready library items: the picked ones if any, else the chosen folder's, else all.</summary>
     private IQueryable<MediaAsset> ReadyAssets(Guid agencyId, IReadOnlyCollection<Guid> pinned, Guid? folderId = null)
     {

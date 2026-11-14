@@ -4,14 +4,21 @@
 // Output: one item per embedding batch (≤ 100 texts); the candidate list rides on every item.
 const { job, config } = $('Prepare job').first().json;
 const scenes = $('Split concepts').first().json.scenes ?? [];
-const queries = $('Stock queries').all().map((i) => i.json);
-const videos = $('Pixabay videos').all().map((i) => i.json);
-const photos = $('Pixabay photos').all().map((i) => i.json);
+// "My media only" skips the stock searches (nothing from them would be used): rank the library only.
+const ran = (node) => { try { return $(node).all().map((i) => i.json); } catch { return []; } };
+const queries = ran('Stock queries');
+const videos = ran('Pixabay videos');
+const photos = ran('Pixabay photos');
 
-/** Pixabay video renditions: the portrait one if any, else the sharpest ≤ 1920 wide (cropped to 9:16 later). */
+/**
+ * The Pixabay rendition closest to what a 1080×1920 Reel needs: portrait ≈ 1080 wide, landscape
+ * ≈ 1920 wide (cropped to 9:16 later). "large" can be 4K, which only slows rendering down.
+ */
 function pickRendition(hit) {
-  const options = ['large', 'medium', 'small'].map((k) => hit.videos?.[k]).filter((v) => v?.url && v.width && v.height);
-  return options.find((v) => v.height > v.width) ?? options.find((v) => v.width <= 1920) ?? options[0];
+  const options = ['large', 'medium', 'small', 'tiny'].map((k) => hit.videos?.[k]).filter((v) => v?.url && v.width && v.height);
+  const closest = (list, width) => [...list].sort((a, b) => Math.abs(a.width - width) - Math.abs(b.width - width))[0];
+  const portrait = options.filter((v) => v.height > v.width);
+  return portrait.length ? closest(portrait, 1080) : closest(options.filter((v) => v.width <= 1920), 1920) ?? closest(options, 1920);
 }
 
 const candidates = [];
@@ -55,6 +62,11 @@ if (batches.length === 0) batches.push([{ model: `models/${config.embeddingModel
 
 const searchErrors = [...videos, ...photos].map((r) => r?.error).filter(Boolean).map((e) => (typeof e === 'string' ? e : e.message ?? 'search failed'));
 
+// The candidate list rides on the first item only (the assembly reads it from there).
 return batches.map((batch, index) => ({
-  json: { embedRequest: { requests: batch }, batchIndex: index, candidates, sceneCount: scenes.length, searchErrors: searchErrors.slice(0, 5) },
+  json: {
+    embedRequest: { requests: batch },
+    batchIndex: index,
+    ...(index === 0 ? { candidates, sceneCount: scenes.length, searchErrors: searchErrors.slice(0, 5) } : {}),
+  },
 }));
