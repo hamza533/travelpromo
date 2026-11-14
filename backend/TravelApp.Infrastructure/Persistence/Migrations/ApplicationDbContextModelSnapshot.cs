@@ -438,6 +438,13 @@ namespace TravelApp.Infrastructure.Persistence.Migrations
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)");
 
+                    b.Property<string>("ReelStyle")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("Videos");
+
                     b.Property<int>("RevisionCount")
                         .HasColumnType("integer");
 
@@ -450,6 +457,9 @@ namespace TravelApp.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid[]")
                         .HasDefaultValueSql("'{}'::uuid[]");
+
+                    b.Property<Guid?>("SourceFolderId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("SourcingMode")
                         .IsRequired()
@@ -487,6 +497,8 @@ namespace TravelApp.Infrastructure.Persistence.Migrations
                     b.HasIndex("CreatedByUserId");
 
                     b.HasIndex("MusicTrackId");
+
+                    b.HasIndex("SourceFolderId");
 
                     b.HasIndex("TourId");
 
@@ -1692,6 +1704,11 @@ namespace TravelApp.Infrastructure.Persistence.Migrations
                     b.HasOne("TravelApp.Domain.Media.MusicTrack", null)
                         .WithMany()
                         .HasForeignKey("MusicTrackId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("TravelApp.Domain.Folders.Folder", null)
+                        .WithMany()
+                        .HasForeignKey("SourceFolderId")
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("TravelApp.Domain.Tours.Tour", null)

@@ -45,6 +45,7 @@ import { PublishDialog } from '@/features/library/components/publish-dialog';
 import { headlinePublication, joinTags, splitTags, type Post } from '@/features/library/types';
 import { GenerationProgress } from '@/features/video-review/components/generation-progress';
 import { MusicPane } from '@/features/music/components/music-pane';
+import { ReelStylePane } from '@/features/campaigns/components/reel-style-pane';
 import { CampaignSamplesPane } from '@/features/samples/components/style-samples-pane';
 import { RevisionForm } from '@/features/video-review/components/revision-form';
 import type { PostFormat } from '@/features/library/types';
@@ -116,7 +117,8 @@ export function StudioReview() {
           <>
             <BriefPane campaign={c} />
             {posts.length > 0 && <DraftsPane posts={posts} selectedId={selected?.id} onSelect={setSelectedId} />}
-            <SourcingPane mode={c.sourcingMode} pinned={c.pinnedMediaAssetIds} />
+            <SourcingPane mode={c.sourcingMode} pinned={c.pinnedMediaAssetIds} folderId={c.sourceFolderId} />
+            {c.formats.includes('Reel') && <ReelStylePane value={c.reelStyle} />}
             {c.formats.includes('Reel') && <MusicPane mode={c.musicMode} trackId={c.musicTrackId} />}
             <CampaignSamplesPane campaignId={c.id} hasOwn={c.sampleIds.length > 0} />
           </>

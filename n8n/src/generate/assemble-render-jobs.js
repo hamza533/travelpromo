@@ -1,20 +1,43 @@
-// Picks media per concept and builds the Remotion render request.
-// The three inputs are index-aligned: each HTTP node emits exactly one item per concept
-// (failed searches emit an `error` item in place because they use "continue on fail").
-// Sourcing modes: StockOnly (Pexels/Pixabay), UserOnly (the agency's library), HybridBlend
-// (best-matching library media first, stock fills the remaining scenes).
+// Picks the footage for every post and builds the Remotion render requests.
+//
+// Footage follows the itinerary: the AI named the trip's stops in travel order ("scenes"), each stop
+// was searched on Pixabay (videos + photos, exact place and a broad visual fallback), and every
+// result and library item is scored by meaning against the stop (embeddings). Off-topic results are
+// dropped. Each Reel then plays the stops in order, built from what the campaign asked for:
+//   Videos (default) — the best clip per stop; a stop without a fitting clip uses its best photo.
+//   BestMatch        — whichever clip or photo matches the stop best.
+//   Photos           — photos only.
+// Sourcing: StockOnly (Pixabay), UserOnly (the agency's library only), HybridBlend (a relevant
+// library item wins its stop, stock fills the rest), AiGenerated (this round's AI clips open the
+// Reel, the stops follow).
 const { job, config } = $('Prepare job').first().json;
 const concepts = $('Split concepts').all().map((i) => i.json);
-const pexels = $('Pexels videos').all().map((i) => i.json);
-const pixabay = $('Pixabay photos').all().map((i) => i.json);
+const scenes = concepts[0]?.scenes ?? [];
 
-const MAX_CLIPS = 3;
-const MAX_PHOTOS = 3;
 const MAX_SCENES = 6;
-
+const reelStyle = ['Videos', 'BestMatch', 'Photos'].includes(job.reelStyle) ? job.reelStyle : 'Videos';
 const sourcing = job.sourcing ?? { mode: 'StockOnly', assets: [] };
 // For AiGenerated, these are the campaign's AI clips from earlier rounds (reused on reruns).
 const library = sourcing.mode === 'StockOnly' ? [] : sourcing.assets ?? [];
+
+// ── Inputs from earlier steps ────────────────────────────────────────────────
+
+// Stock candidates (one list on every batch item) and the embeddings, batch after batch: first the
+// stops' vectors, then one per candidate.
+let candidates = [];
+let searchErrors = [];
+let vectors = [];
+try {
+  const meta = $('Rank requests').first().json;
+  candidates = meta.candidates ?? [];
+  searchErrors = meta.searchErrors ?? [];
+  for (const batch of $('Gemini: embed stock').all()) vectors.push(...(batch.json.embeddings ?? []).map((e) => e.values));
+} catch {
+  // Not executed: no stock step (shouldn't happen) — library only.
+}
+const haveVectors = vectors.length === scenes.length + candidates.length && vectors.length > 0;
+const sceneVectors = haveVectors ? vectors.slice(0, scenes.length) : [];
+candidates.forEach((c, k) => { c.vector = haveVectors ? vectors[scenes.length + k] : null; });
 
 // AI clips made and stored in this round (AiGenerated only), index-aligned with their prompts.
 let freshClips = [];
@@ -22,29 +45,15 @@ if (sourcing.mode === 'AiGenerated') {
   try {
     const results = $('AI clip results').all().map((i) => i.json);
     const stored = $('Store clip').all().map((i) => i.json);
-    freshClips = results
-      .map((r, k) => ({ ...r, stored: stored[k] }))
-      .filter((c) => c.made && c.stored?.url);
+    freshClips = results.map((r, k) => ({ ...r, stored: stored[k] })).filter((c) => c.made && c.stored?.url);
   } catch {
     // Branch didn't run (reusing earlier clips).
   }
 }
 
-// Scene query embeddings (one per concept), when the embed step ran and succeeded.
-let queryVectors = [];
-try {
-  queryVectors = ($('Gemini: embed scenes').first().json.embeddings ?? []).map((e) => e.values);
-} catch {
-  // Not executed (stock only) — tag matching alone.
-}
+// ── Scoring ──────────────────────────────────────────────────────────────────
 
-const words = (text) =>
-  new Set(
-    String(text ?? '')
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((w) => w.length > 2),
-  );
+const words = (text) => new Set(String(text ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
 
 function cosine(a, b) {
   if (!a || !b || a.length !== b.length) return null;
@@ -57,85 +66,104 @@ function cosine(a, b) {
   return na && nb ? dot / Math.sqrt(na * nb) : null;
 }
 
-/** 0..1 relevance of a library asset to a concept: semantic similarity blended with tag overlap. */
-function relevance(asset, concept, index) {
-  const query = words([job.destination, ...(concept.searchKeywords ?? [])].join(' '));
-  const doc = words([asset.title, ...(asset.tags ?? []), asset.description].join(' '));
-  let hits = 0;
-  for (const w of query) if (doc.has(w)) hits++;
-  const overlap = query.size ? Math.min(1, hits / Math.min(4, query.size)) : 0;
-  const sim = cosine(queryVectors[index], asset.embedding);
-  // Gemini similarities for related travel footage sit around 0.55–0.8; stretch that to 0..1.
-  return sim === null ? overlap : 0.65 * Math.max(0, Math.min(1, (sim - 0.45) / 0.35)) + 0.35 * overlap;
+/**
+ * Word match, the fallback when embeddings failed. Strict on purpose (exact words, no stemming): the
+ * whole place name must appear, or at least two of the broad search's words. "Passu Cones" must not
+ * match "waffle cone".
+ */
+function wordMatch(scene, text) {
+  const have = words(text);
+  const place = [...words(scene.place)];
+  if (place.length > 0 && place.every((w) => have.has(w))) return 0.7;
+  const broad = [...words(scene.broadQuery)];
+  const hits = broad.filter((w) => have.has(w)).length;
+  return broad.length && hits >= Math.min(2, broad.length) ? 0.4 + 0.1 * hits : null;
 }
 
-/** Library media for one concept, best first; rotated by concept so drafts don't all open on the same shot. */
-function libraryMedia(concept, index) {
-  return library
-    .map((asset, order) => ({ asset, score: relevance(asset, concept, index), order }))
-    .sort((a, b) => b.score - a.score || ((a.order + index) % library.length) - ((b.order + index) % library.length))
-    .map(({ asset, score }) => ({
-      score,
-      media: {
-        type: asset.type,
-        url: asset.url,
-        width: asset.width ?? undefined,
-        height: asset.height ?? undefined,
-        durationSeconds: asset.durationSeconds ?? undefined,
-        credit: job.brandKit?.agencyName ?? '',
-      },
-    }));
+/** 0..1 score of a stock result for its stop; null = off-topic (dropped). */
+function stockScore(c, sceneIndex, relax) {
+  const sim = cosine(sceneVectors[sceneIndex], c.vector);
+  if (sim !== null) return sim < config.minStockSimilarity - relax ? null : sim + (c.specific ? 0.03 : 0);
+  const w = wordMatch(scenes[sceneIndex], c.text);
+  return w === null ? null : w + (c.specific ? 0.03 : 0);
 }
 
-const errorText = (response) => {
-  const e = response?.error;
-  if (!e) return null;
-  return typeof e === 'string' ? e : (e.message ?? JSON.stringify(e));
-};
-
-function pexelsClips(response) {
-  return (response?.videos ?? [])
-    .map((video) => {
-      const file = (video.video_files ?? [])
-        .filter((f) => f.link && f.file_type === 'video/mp4' && f.height > f.width && f.width <= 1080)
-        .sort((a, b) => b.width - a.width)[0];
-      return file && {
-        type: 'video',
-        url: file.link,
-        width: file.width,
-        height: file.height,
-        durationSeconds: video.duration,
-        credit: `${video.user?.name ?? 'Unknown'} / Pexels`,
-        sourceUrl: video.url,
-      };
-    })
-    .filter(Boolean)
-    .slice(0, MAX_CLIPS);
+/** 0..1 score of a library item for a stop: meaning + its name, folder, file name and tags. */
+function libraryScore(asset, sceneIndex) {
+  const scene = scenes[sceneIndex];
+  const named = [asset.title, asset.folderName, asset.fileName, ...(asset.tags ?? [])].join(' ');
+  const nameBonus = wordMatch(scene, named) === null ? 0 : 0.12; // its name/folder says it's this stop
+  const sim = cosine(sceneVectors[sceneIndex], asset.embedding);
+  if (sim !== null) return sim + nameBonus;
+  return (wordMatch(scene, `${named} ${asset.description ?? ''}`) ?? 0) * 0.5 + nameBonus;
 }
 
-function pixabayPhotos(response) {
-  return (response?.hits ?? [])
-    .filter((h) => h.imageHeight > h.imageWidth)
-    .map((h) => ({
-      type: 'image',
-      url: h.largeImageURL || h.webformatURL,
-      width: h.imageWidth,
-      height: h.imageHeight,
-      credit: `${h.user ?? 'Unknown'} / Pixabay`,
-      sourceUrl: h.pageURL,
-    }))
-    .slice(0, MAX_PHOTOS);
+const toMedia = (m, credit) => ({
+  type: m.type,
+  url: m.url,
+  width: m.width ?? undefined,
+  height: m.height ?? undefined,
+  durationSeconds: m.durationSeconds ?? undefined,
+  credit: credit ?? m.credit ?? '',
+});
+const libraryMedia = (asset) => toMedia(asset, sourcing.mode === 'AiGenerated' ? 'AI-generated' : job.brandKit?.agencyName ?? '');
+
+/** Per stop: the agency's library items (best first) and the stock results that really match it. */
+function rankStops(relax) {
+  return scenes.map((scene, s) => {
+    const stock = sourcing.mode === 'UserOnly' ? [] : candidates
+      .filter((c) => c.sceneIndex === s)
+      .map((c) => ({ media: toMedia(c), score: stockScore(c, s, relax), own: false }))
+      .filter((x) => x.score !== null)
+      .sort((a, b) => b.score - a.score);
+    const bestStock = stock[0]?.score ?? -1;
+    const own = library
+      .map((asset) => ({ media: libraryMedia(asset), score: libraryScore(asset, s), own: true }))
+      // My media: every item may fill a stop (ordered by fit). Blend: an item claims a stop when it's
+      // relevant and fits about as well as the best stock result — or always when the agency chose
+      // the items (a folder or picks): generic valley shots shouldn't beat a real photo of the place.
+      .filter((x) => sourcing.mode === 'UserOnly'
+        || (x.score >= config.minLibrarySimilarity - relax
+            && (sourcing.chosen || x.score >= bestStock - config.ownScoreMargin)))
+      .sort((a, b) => b.score - a.score);
+    return { scene, own, stock };
+  });
 }
 
-// Alternate clips and photos so the edit doesn't front-load one media type.
-function interleave(a, b) {
-  const out = [];
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if (a[i]) out.push(a[i]);
-    if (b[i]) out.push(b[i]);
-  }
-  return out;
+let stops = rankStops(0);
+// Thin results (rare place, strict match): loosen the bar once rather than leave the post empty.
+const covered = (list) => list.filter((st) => st.own.length + st.stock.length > 0).length;
+if (covered(stops) < Math.min(2, scenes.length)) stops = rankStops(0.06);
+
+// ── Choosing per post ────────────────────────────────────────────────────────
+
+/** Candidates for one stop, in the order this campaign prefers them (own media first in Blend). */
+function pool(stop) {
+  return sourcing.mode === 'HybridBlend' ? [...stop.own, ...stop.stock] : [...stop.own, ...stop.stock].sort((a, b) => b.score - a.score);
 }
+
+/**
+ * One stop's media for idea i (the i-th best, so the three drafts differ), by Reel style.
+ * `used` avoids showing the same shot twice in one post.
+ */
+function pickFor(stop, i, style, used) {
+  const all = pool(stop).filter((x) => !used.has(x.media.url));
+  const vids = all.filter((x) => x.media.type === 'video');
+  const pics = all.filter((x) => x.media.type === 'image');
+  const nth = (list) => (list.length ? list[i % list.length] : null);
+  // Video clips: a clip must fit the stop nearly as well as its best photo — a real photo of the
+  // place beats a generic clip of somewhere else.
+  const bestPhoto = Math.max(-1, ...pics.map((x) => x.score));
+  const fittingVids = vids.filter((x) => x.own || x.score >= bestPhoto - config.videoScoreMargin);
+  const choice = style === 'Videos' ? nth(fittingVids) ?? nth(pics)
+    : style === 'Photos' ? nth(pics)
+      : style === 'Stills' ? nth(pics) ?? nth(vids) // image posts: a photo, else a frame of a clip
+        : nth(all);
+  if (choice) used.add(choice.media.url);
+  return choice?.media ?? null;
+}
+
+const errorNote = searchErrors.length ? ` (stock search: ${searchErrors[0]})` : '';
 
 // Reel soundtrack. "Track": the agency's chosen track. "Auto": the agency's track for the idea's
 // mood (stable per campaign), else the renderer's built-in track for that mood, else any agency
@@ -157,62 +185,7 @@ const reelPace = reelSample?.pace === 'fast' ? { scenes: MAX_SCENES, seconds: 15
   : reelSample?.pace === 'slow' ? { scenes: 4, seconds: 24 }
   : { scenes: MAX_SCENES, seconds: config.targetVideoSeconds };
 
-const renderJobs = [];
-const problems = [];
-
-concepts.forEach((concept, i) => {
-  const stock = () => interleave(pexelsClips(pexels[i]), pixabayPhotos(pixabay[i]));
-  let media;
-  if (sourcing.mode === 'UserOnly') {
-    media = libraryMedia(concept, i).slice(0, MAX_SCENES).map((m) => m.media);
-  } else if (sourcing.mode === 'AiGenerated') {
-    // This round's AI clips open the video (earlier rounds' clips fill in), stock covers the rest
-    // and replaces any clip that couldn't be made.
-    const fresh = freshClips
-      .filter((c) => c.concept === concept.concept)
-      .map((c) => ({
-        type: 'video',
-        url: c.stored.url,
-        width: c.stored.width,
-        height: c.stored.height,
-        durationSeconds: c.stored.durationSeconds ?? undefined,
-        credit: 'AI-generated',
-      }));
-    const reused = libraryMedia(concept, i).map((m) => ({ ...m.media, credit: 'AI-generated' }));
-    media = [...[...fresh, ...reused].slice(0, 2), ...stock()].slice(0, MAX_SCENES);
-  } else if (sourcing.mode === 'HybridBlend' && library.length > 0) {
-    // Relevant library shots (at least the top two), then stock for the rest; a library shot opens the video.
-    const ranked = libraryMedia(concept, i);
-    const own = ranked.filter((m, k) => k < 2 || m.score >= 0.35).slice(0, 4).map((m) => m.media);
-    media = [...own, ...stock()].slice(0, MAX_SCENES);
-  } else {
-    media = stock();
-  }
-
-  if (media.length === 0) {
-    const upstream = [errorText(pexels[i]), errorText(pixabay[i])].filter(Boolean).join('; ');
-    const reason = sourcing.mode === 'UserOnly' ? ': no ready media in the library' : upstream ? `: ${upstream}` : ': no portrait results';
-    problems.push(`${concept.concept} ("${concept.query}")${reason}`);
-    return;
-  }
-
-  renderJobs.push({
-    json: { concept, format: 'Reel', renderRequest: request('Reel', 'TourPromo', concept.concept, {
-      hook: concept.hook,
-      captions: concept.onScreenText,
-      callToAction: concept.callToAction,
-      musicMood: concept.musicMood,
-      ...musicFor(concept),
-      targetDurationSeconds: reelPace.seconds,
-      media: media.slice(0, reelPace.scenes),
-    }) },
-  });
-});
-
-// The Reel jobs above are built for every concept; keep them only if Reels were requested, and
-// add one still job per requested image format. Stills keep the relevance order (a clip shows a frame).
 const formats = job.formats?.length ? job.formats : ['Reel'];
-const stillMedia = (media) => media;
 
 // A carousel needs at least two cards; build them from the reel copy if Gemini returned too few.
 const carouselSlides = (c) =>
@@ -245,35 +218,63 @@ function request(format, composition, conceptName, props) {
   };
 }
 
-const allJobs = [];
-for (const reel of renderJobs) {
-  const { concept } = reel.json;
-  const media = reel.json.renderRequest.props.media;
-  if (formats.includes('Reel')) allJobs.push(reel);
+const jobs = [];
+const problems = [];
 
+concepts.forEach((concept, i) => {
+  // Reel: the stops in travel order; this round's AI clips (paid) open it.
+  const reelUsed = new Set();
+  const opening = sourcing.mode === 'AiGenerated'
+    ? freshClips
+      .filter((c) => c.concept === concept.concept)
+      .map((c) => toMedia({ type: 'video', url: c.stored.url, width: c.stored.width, height: c.stored.height, durationSeconds: c.stored.durationSeconds }, 'AI-generated'))
+      .slice(0, 2)
+    : [];
+  opening.forEach((m) => reelUsed.add(m.url));
+  const reelMedia = [...opening, ...stops.map((stop) => pickFor(stop, i, reelStyle, reelUsed)).filter(Boolean)].slice(0, reelPace.scenes);
+
+  // Stills: photos first (a clip shows one frame), starting at a different stop per idea.
+  const stillUsed = new Set();
+  const rotated = stops.length ? [...stops.slice(i % stops.length), ...stops.slice(0, i % stops.length)] : [];
+  const stillList = rotated.map((stop) => pickFor(stop, i, 'Stills', stillUsed)).filter(Boolean);
+
+  if (formats.includes('Reel')) {
+    if (reelMedia.length === 0) problems.push(`${concept.concept} Reel: no footage matched the itinerary${errorNote}`);
+    else jobs.push({
+      json: { concept, format: 'Reel', renderRequest: request('Reel', 'TourPromo', concept.concept, {
+        hook: concept.hook,
+        captions: concept.onScreenText,
+        callToAction: concept.callToAction,
+        musicMood: concept.musicMood,
+        ...musicFor(concept),
+        targetDurationSeconds: reelPace.seconds,
+        media: reelMedia,
+      }) },
+    });
+  }
+
+  if (stillList.length === 0) {
+    if (formats.some((f) => f !== 'Reel')) problems.push(`${concept.concept} images: no footage matched the itinerary${errorNote}`);
+    return;
+  }
   const still = (format, composition, extra) => ({
-    json: {
-      concept,
-      format,
-      renderRequest: request(format, composition, concept.concept, { callToAction: concept.callToAction, media: stillMedia(media), ...extra }),
-    },
+    json: { concept, format, renderRequest: request(format, composition, concept.concept, { callToAction: concept.callToAction, media: stillList, ...extra }) },
   });
   if (formats.includes('ImagePost'))
-    allJobs.push(still('ImagePost', 'TourImagePost', { headline: concept.imageHeadline || concept.hook, bullets: concept.bullets }));
+    jobs.push(still('ImagePost', 'TourImagePost', { headline: concept.imageHeadline || concept.hook, bullets: concept.bullets }));
   if (formats.includes('Carousel'))
-    allJobs.push(still('Carousel', 'TourCarouselSlide', { headline: concept.imageHeadline || concept.hook, slides: carouselSlides(concept) }));
+    jobs.push(still('Carousel', 'TourCarouselSlide', { headline: concept.imageHeadline || concept.hook, slides: carouselSlides(concept) }));
   if (formats.includes('Story'))
-    allJobs.push(still('Story', 'TourStory', { headline: concept.storyHeadline || concept.imageHeadline || concept.hook, callToAction: concept.storyCallToAction || concept.callToAction }));
-}
+    jobs.push(still('Story', 'TourStory', { headline: concept.storyHeadline || concept.imageHeadline || concept.hook, callToAction: concept.storyCallToAction || concept.callToAction }));
+});
+
 // Quick formats first: an image renders in seconds, a Reel takes much longer. Each post is shown
 // in the studio as soon as it renders, so the user has something to review almost right away.
 const RENDER_ORDER = ['ImagePost', 'Story', 'Carousel', 'Reel'];
-allJobs.sort((a, b) => RENDER_ORDER.indexOf(a.json.format) - RENDER_ORDER.indexOf(b.json.format)); // stable: concept order kept
-renderJobs.length = 0;
-renderJobs.push(...allJobs);
+jobs.sort((a, b) => RENDER_ORDER.indexOf(a.json.format) - RENDER_ORDER.indexOf(b.json.format)); // stable: concept order kept
 
-if (renderJobs.length === 0) {
-  throw new Error(`No ${sourcing.mode === 'UserOnly' ? 'library' : 'stock'} media for any concept. ${problems.join(' | ')}`);
+if (jobs.length === 0) {
+  throw new Error(`No ${sourcing.mode === 'UserOnly' ? 'library' : 'stock'} footage matched the itinerary's stops. ${problems.join(' | ')}`);
 }
 
-return renderJobs;
+return jobs;

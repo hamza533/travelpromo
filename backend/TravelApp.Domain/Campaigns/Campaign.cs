@@ -40,6 +40,11 @@ public sealed class Campaign : Entity
     /// <summary>The agency track used when <see cref="MusicMode"/> is Track (null if it was deleted).</summary>
     public Guid? MusicTrackId { get; private set; }
 
+    /// <summary>What the Reels are built from (video clips by default).</summary>
+    public ReelStyle ReelStyle { get; private set; }
+    /// <summary>Media-library folder the campaign draws from (null = the whole library).</summary>
+    public Guid? SourceFolderId { get; private set; }
+
     /// <summary>Sample posts made for this campaign (one per format); formats without one use the agency's.</summary>
     public List<Guid> SampleIds { get; private set; } = [];
 
@@ -82,8 +87,12 @@ public sealed class Campaign : Entity
         PriceBasis priceBasis = PriceBasis.PerPerson,
         MusicMode musicMode = MusicMode.Auto,
         Guid? musicTrackId = null,
-        IEnumerable<Guid>? sampleIds = null) => new()
+        IEnumerable<Guid>? sampleIds = null,
+        ReelStyle reelStyle = ReelStyle.Videos,
+        Guid? sourceFolderId = null) => new()
     {
+        ReelStyle = Enum.IsDefined(reelStyle) ? reelStyle : throw new DomainException("Choose what the Reels are made from."),
+        SourceFolderId = sourceFolderId,
         SampleIds = [.. (sampleIds ?? []).Distinct()],
         PriceBasis = Enum.IsDefined(priceBasis) ? priceBasis : throw new DomainException("Choose whether the price is per person or for the whole package."),
         MusicMode = !Enum.IsDefined(musicMode) ? throw new DomainException("Choose how the videos get their music.")

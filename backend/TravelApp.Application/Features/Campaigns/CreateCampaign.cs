@@ -36,7 +36,10 @@ public sealed record CreateCampaignCommand(
     MusicMode MusicMode = MusicMode.Auto,
     Guid? MusicTrackId = null,
     // Sample posts uploaded for this campaign (one per format); other formats use the agency's.
-    IReadOnlyList<Guid>? SampleIds = null) : IRequest<CampaignStatusResponse>, ITourDetails;
+    IReadOnlyList<Guid>? SampleIds = null,
+    // What the Reels are made from; and the media-library folder to draw from (null = whole library).
+    ReelStyle ReelStyle = ReelStyle.Videos,
+    Guid? SourceFolderId = null) : IRequest<CampaignStatusResponse>, ITourDetails;
 
 internal sealed class CreateCampaignValidator : AbstractValidator<CreateCampaignCommand>
 {
@@ -47,6 +50,7 @@ internal sealed class CreateCampaignValidator : AbstractValidator<CreateCampaign
         RuleFor(x => x.PinnedMediaAssetIds).Must(p => p is null || p.Count <= 60).WithMessage("Pick at most 60 photos or clips.");
         RuleForEach(x => x.Formats).IsInEnum();
         RuleFor(x => x.MusicMode).IsInEnum();
+        RuleFor(x => x.ReelStyle).IsInEnum();
         RuleFor(x => x.SampleIds).Must(s => s is null || s.Count <= 4).WithMessage("Use at most one sample per format.");
         RuleFor(x => x.MusicTrackId).NotNull().When(x => x.MusicMode == MusicMode.Track)
             .WithMessage("Choose a track, or let the music be picked automatically.");
@@ -65,13 +69,16 @@ internal sealed class CreateCampaignHandler(
         var formats = request.Formats is { Count: > 0 } f ? f : [PostFormat.Reel];
         await generation.EnsureStorageForRoundAsync(agencyId, formats, cancellationToken);
         var pinned = request.PinnedMediaAssetIds ?? [];
-        await generation.EnsureSourcingAsync(agencyId, request.SourcingMode, pinned, cancellationToken);
+        await generation.EnsureSourcingAsync(agencyId, request.SourcingMode, pinned, cancellationToken, request.SourceFolderId);
 
         if (request.MusicMode == MusicMode.Track
             && !await db.MusicTracks.AnyAsync(t => t.Id == request.MusicTrackId && t.AgencyId == agencyId, cancellationToken))
             throw new NotFoundException(nameof(TravelApp.Domain.Media.MusicTrack), request.MusicTrackId!);
 
         var samples = await LoadCampaignSamplesAsync(agencyId, request.SampleIds, cancellationToken);
+        if (request.SourceFolderId is { } folderId
+            && !await db.Folders.AnyAsync(f => f.Id == folderId && f.AgencyId == agencyId && f.Section == TravelApp.Domain.Folders.FolderSection.Media, cancellationToken))
+            throw new NotFoundException("Folder", folderId);
 
         var now = time.GetUtcNow();
         Guid? tourId = request.TourId;
@@ -107,7 +114,9 @@ internal sealed class CreateCampaignHandler(
             request.PriceBasis ?? PriceBasis.PerPerson,
             request.MusicMode,
             request.MusicTrackId,
-            samples.Select(s => s.Id));
+            samples.Select(s => s.Id),
+            request.ReelStyle,
+            request.SourceFolderId);
         foreach (var sample in samples) sample.AttachTo(campaign.Id, now);
         campaign.StartGeneration(now);
         await generation.ReserveAiClipsAsync(campaign, cancellationToken);

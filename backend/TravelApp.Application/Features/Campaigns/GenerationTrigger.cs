@@ -45,7 +45,7 @@ internal sealed class GenerationTrigger(
         quota.EnsureCanStoreAsync(agencyId, RoundEstimateBytes(formats), cancellationToken);
 
     /// <summary>"My media only" needs enough ready photos/clips (among the pinned ones, if any were picked).</summary>
-    public async Task EnsureSourcingAsync(Guid agencyId, SourcingMode mode, IReadOnlyCollection<Guid> pinned, CancellationToken cancellationToken)
+    public async Task EnsureSourcingAsync(Guid agencyId, SourcingMode mode, IReadOnlyCollection<Guid> pinned, CancellationToken cancellationToken, Guid? folderId = null)
     {
         if (mode == SourcingMode.AiGenerated)
         {
@@ -53,16 +53,18 @@ internal sealed class GenerationTrigger(
             return;
         }
         if (mode != SourcingMode.UserOnly) return;
-        var ready = ReadyAssets(agencyId, pinned);
+        var ready = ReadyAssets(agencyId, pinned, folderId);
         var count = await ready.CountAsync(cancellationToken);
         if (count < MinUserOnlyAssets)
             throw new ValidationException([new ValidationFailure("sourcingMode",
-                $"“My media only” needs at least {MinUserOnlyAssets} ready photos or clips{(pinned.Count > 0 ? " among the ones you picked" : "")} (found {count}). Upload more, or choose Blend.")]);
+                $"“My media only” needs at least {MinUserOnlyAssets} ready photos or clips{(pinned.Count > 0 ? " among the ones you picked" : folderId is not null ? " in the chosen folder" : "")} (found {count}). Upload more, or choose Blend.")]);
     }
 
-    private IQueryable<MediaAsset> ReadyAssets(Guid agencyId, IReadOnlyCollection<Guid> pinned)
+    /// <summary>Ready library items: the picked ones if any, else the chosen folder's, else all.</summary>
+    private IQueryable<MediaAsset> ReadyAssets(Guid agencyId, IReadOnlyCollection<Guid> pinned, Guid? folderId = null)
     {
         var query = db.MediaAssets.AsNoTracking().Where(a => a.AgencyId == agencyId && a.Status == MediaAssetStatus.Ready);
+        if (pinned.Count == 0 && folderId is { } folder) query = query.Where(a => a.FolderId == folder);
         if (pinned.Count > 0)
         {
             var ids = pinned.ToList();
@@ -79,7 +81,7 @@ internal sealed class GenerationTrigger(
         // AI footage: the candidates are this campaign's own earlier AI clips (reused on reruns).
         var candidates = campaign.SourcingMode == SourcingMode.AiGenerated
             ? db.MediaAssets.AsNoTracking().Where(a => a.AgencyId == campaign.AgencyId && a.GeneratedForCampaignId == campaign.Id && a.Status == MediaAssetStatus.Ready)
-            : ReadyAssets(campaign.AgencyId, campaign.PinnedMediaAssetIds);
+            : ReadyAssets(campaign.AgencyId, campaign.PinnedMediaAssetIds, campaign.SourceFolderId);
         var assets = await candidates
             .OrderByDescending(a => a.CreatedAt)
             .Take(MaxCandidates)
@@ -89,6 +91,8 @@ internal sealed class GenerationTrigger(
             : null;
         var fileIds = assets.Select(a => a.FileId).ToList();
         var paths = await db.MediaFiles.AsNoTracking().Where(f => fileIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, f => f.RelativePath, cancellationToken);
+        var folderIds = assets.Where(a => a.FolderId is not null).Select(a => a.FolderId!.Value).Distinct().ToList();
+        var folderNames = await db.Folders.AsNoTracking().Where(f => folderIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, f => f.Name, cancellationToken);
 
         return new SourcingPayload(campaign.SourcingMode.ToString(), [.. assets
             .Where(a => paths.ContainsKey(a.FileId))
@@ -96,8 +100,33 @@ internal sealed class GenerationTrigger(
                 a.Id,
                 a.Type == MediaAssetType.Video ? "video" : "image",
                 storage.GetPublicUrl(paths[a.FileId]),
-                a.Width, a.Height, a.DurationSeconds, a.Title, a.AllTags, a.AiDescription, a.Embedding))], ai);
+                a.Width, a.Height, a.DurationSeconds, a.Title, a.AllTags, a.AiDescription, a.Embedding,
+                a.FolderId is { } f && folderNames.TryGetValue(f, out var folderName) ? folderName : null,
+                MeaningfulFileName(a.OriginalFileName)))], ai,
+            Chosen: campaign.SourcingMode != SourcingMode.AiGenerated && (campaign.PinnedMediaAssetIds.Count > 0 || campaign.SourceFolderId is not null));
     }
+
+    /// <summary>
+    /// The original file name as words ("attabad-lake_boat ride.jpg" → "attabad lake boat ride"), or null for
+    /// camera and app names ("IMG_1234", "DSC0042", "PXL_2026…", "WhatsApp Image …") that say nothing about the shot.
+    /// </summary>
+    internal static string? MeaningfulFileName(string? fileName)
+    {
+        var name = Path.GetFileNameWithoutExtension(fileName ?? string.Empty).ToLowerInvariant();
+        // Words cameras and apps put in names; with the digits removed, what's left must describe the shot.
+        var words = System.Text.RegularExpressions.Regex.Split(name, @"[^\p{L}\p{N}]+")
+            .Where(w => w.Length > 0 && !w.All(char.IsDigit) && !CameraWords.Contains(w)
+                        && !System.Text.RegularExpressions.Regex.IsMatch(w, @"^(img|dsc|dscn|pxl|vid|mvimg|gopr|dji)\d+$"))
+            .ToList();
+        var text = string.Join(' ', words);
+        return text.Count(char.IsLetter) >= 3 ? text : null;
+    }
+
+    private static readonly HashSet<string> CameraWords =
+    [
+        "img", "dsc", "dscn", "dcim", "pxl", "mvimg", "vid", "mov", "gopr", "dji", "screenshot", "whatsapp", "signal",
+        "image", "video", "photo", "pic", "at", "am", "pm", "copy", "edited", "final", "export", "untitled", "jpg", "jpeg",
+    ];
 
     /// <summary>Agency tracks for this round: the chosen one, or (Auto) up to 20 to match moods from.</summary>
     private async Task<MusicPayload> BuildMusicAsync(Campaign campaign, CancellationToken cancellationToken)
@@ -176,7 +205,8 @@ internal sealed class GenerationTrigger(
             [.. campaign.Formats.Select(f => f.ToString())],
             await db.AgencyAiSettings.AsNoTracking().AnyAsync(s => s.AgencyId == campaign.AgencyId && s.UseForCopy, cancellationToken),
             await BuildMusicAsync(campaign, cancellationToken),
-            await BuildSamplesAsync(campaign, cancellationToken));
+            await BuildSamplesAsync(campaign, cancellationToken),
+            campaign.ReelStyle.ToString());
 
         try
         {

@@ -59,6 +59,23 @@ public sealed class OrganizeAndStyleTests
     }
 
     [Fact]
+    public void Reels_default_to_video_clips_and_keep_the_chosen_folder()
+    {
+        var plain = Campaign.Create(Guid.NewGuid(), Guid.NewGuid(), "Hunza", "Hunza", 5, 500, "USD", "Day 1", [], null, Now);
+        Assert.Equal(ReelStyle.Videos, plain.ReelStyle);
+        Assert.Null(plain.SourceFolderId);
+
+        var folderId = Guid.NewGuid();
+        var photos = Campaign.Create(Guid.NewGuid(), Guid.NewGuid(), "Hunza", "Hunza", 5, 500, "USD", "Day 1", [], null, Now,
+            reelStyle: ReelStyle.Photos, sourceFolderId: folderId);
+        Assert.Equal(ReelStyle.Photos, photos.ReelStyle);
+        Assert.Equal(folderId, photos.SourceFolderId);
+
+        Assert.Throws<DomainException>(() => Campaign.Create(Guid.NewGuid(), Guid.NewGuid(), "Hunza", "Hunza", 5, 500, "USD", "Day 1", [], null, Now,
+            reelStyle: (ReelStyle)9));
+    }
+
+    [Fact]
     public void Samples_have_the_right_number_of_files_per_format()
     {
         var agency = Guid.NewGuid();

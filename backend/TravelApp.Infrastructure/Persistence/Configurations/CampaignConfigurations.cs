@@ -30,6 +30,9 @@ internal sealed class CampaignConfiguration : IEntityTypeConfiguration<Campaign>
         b.PrimitiveCollection(x => x.Formats).ElementType(e => e.HasConversion<string>()).HasDefaultValueSql("'{Reel}'::text[]");
         b.HasOne<Tour>().WithMany().HasForeignKey(x => x.TourId).OnDelete(DeleteBehavior.SetNull);
         b.Property(x => x.SampleIds).HasDefaultValueSql("'{}'::uuid[]"); // uuid[]
+        b.Property(x => x.ReelStyle).HasConversion<string>().HasMaxLength(10).HasDefaultValue(ReelStyle.Videos);
+        // Deleting the folder keeps the campaign: later rounds draw from the whole library.
+        b.HasOne<TravelApp.Domain.Folders.Folder>().WithMany().HasForeignKey(x => x.SourceFolderId).OnDelete(DeleteBehavior.SetNull);
         b.Property(x => x.MusicMode).HasConversion<string>().HasMaxLength(10).HasDefaultValue(MusicMode.Auto);
         // Deleting a track keeps the campaign: its next round falls back to automatic music.
         b.HasOne<TravelApp.Domain.Media.MusicTrack>().WithMany().HasForeignKey(x => x.MusicTrackId).OnDelete(DeleteBehavior.SetNull);

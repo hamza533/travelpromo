@@ -4,6 +4,9 @@ import type { SourcingMode } from '@/features/media-library/types';
 import type { MusicMode } from '@/features/music/types';
 import type { PriceBasis } from '@/features/tours/types';
 
+/** What a campaign's Reels are built from, stop by stop along the itinerary. */
+export type ReelStyle = 'Videos' | 'BestMatch' | 'Photos';
+
 export type CampaignStatus = 'Draft' | 'Generating' | 'AwaitingReview' | 'Revising' | 'Failed';
 
 export type Campaign = {
@@ -25,6 +28,9 @@ export type Campaign = {
   musicTrackId: string | null;
   /** Samples uploaded just for this campaign (other formats used the agency's). */
   sampleIds: string[];
+  reelStyle: ReelStyle;
+  /** Media-library folder the campaign draws from (null = whole library). */
+  sourceFolderId: string | null;
   status: CampaignStatus;
   generationRound: number;
   revisionCount: number;
@@ -60,6 +66,8 @@ export type CreateCampaignRequest = {
   musicMode: MusicMode;
   musicTrackId: string | null;
   sampleIds: string[];
+  reelStyle: ReelStyle;
+  sourceFolderId: string | null;
 };
 
 /** AI draft of tour details from free text (null = not found in the notes). */

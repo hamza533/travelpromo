@@ -3,7 +3,7 @@ namespace TravelApp.Domain.Campaigns;
 /// <summary>Where a campaign's video footage comes from.</summary>
 public enum SourcingMode
 {
-    /// <summary>Royalty-free stock (Pexels / Pixabay) only.</summary>
+    /// <summary>Royalty-free stock (Pixabay photos and videos) only.</summary>
     StockOnly,
     /// <summary>Only the agency's own uploads from the media library.</summary>
     UserOnly,

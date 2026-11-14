@@ -16,6 +16,18 @@ const config = {
   rendererUrl: $env.TRAVELAPP_RENDERER_URL || 'http://renderer:3100',
   backendUrl: $env.TRAVELAPP_BACKEND_URL || 'http://backend:5000',
   targetVideoSeconds: 20,
+  // Itinerary stops the footage follows (one Reel scene each), and stock results kept per search.
+  minScenes: 4,
+  maxScenes: 6,
+  stockPerQuery: 4,
+  // Stock results less similar than this to their stop are dropped (gemini-embedding-001 cosine).
+  minStockSimilarity: 0.62,
+  minLibrarySimilarity: 0.58,
+  // "Video clips" Reels: a clip is used for a stop only if it scores within this of the stop's best photo.
+  videoScoreMargin: 0.1,
+  // Blend: the agency's own item wins a stop if it scores within this of the best stock result
+  // (always, when the agency chose a folder or specific items).
+  ownScoreMargin: 0.03,
 };
 
 const CONCEPTS = ['Adventure', 'Luxury', 'Value'];
@@ -79,7 +91,17 @@ Rules:
 - storyHeadline: 2-6 punchy words for a 9:16 story image, max 40 characters, no emojis.
 - storyCallToAction: max 20 characters, an action that fits stories (e.g. "DM us to book").` : ''}
 Only use facts present in the package details. Never invent prices, dates or inclusions.
-When you mention the price, state it with its basis exactly as given (per person, or for the whole package).${sampleGuide}`;
+When you mention the price, state it with its basis exactly as given (per person, or for the whole package).
+
+Also return "scenes": the ${config.minScenes}-${config.maxScenes} visual stops of THIS itinerary in travel order, which the videos and images
+will show one after another (shared by all three concepts). For each scene:
+- place: the stop as named in the itinerary (e.g. "Attabad Lake"); only places and activities that are in the package.
+- query: an English stock-photo search for exactly that place, including the region or country (e.g. "Attabad Lake Hunza").
+- broadQuery: an English search of 2-4 concrete visual words that shows the same kind of scene anywhere, for when the
+  exact place has no stock footage (e.g. "turquoise mountain lake boat"). Avoid words with another common meaning:
+  write "jagged mountain peaks", never "cones"; "historic stone fort", never "fort" alone.
+- description: one sentence (max 140 characters) describing the ideal shot, used to check that footage really matches.
+${sampleGuide}`;
 
 const lines = [
   `Agency: ${brand.agencyName}`,
@@ -144,6 +166,13 @@ Object.assign(conceptSchema.properties, extra);
 conceptSchema.required.push(...Object.keys(extra));
 conceptSchema.propertyOrdering.push(...Object.keys(extra));
 
+const sceneSchema = {
+  type: 'OBJECT',
+  properties: { place: { type: 'STRING' }, query: { type: 'STRING' }, broadQuery: { type: 'STRING' }, description: { type: 'STRING' } },
+  required: ['place', 'query', 'broadQuery', 'description'],
+  propertyOrdering: ['place', 'query', 'broadQuery', 'description'],
+};
+
 const geminiRequest = {
   systemInstruction: { parts: [{ text: systemPrompt }] },
   contents: [{ role: 'user', parts: [{ text: lines.join('\n') }] }],
@@ -152,8 +181,12 @@ const geminiRequest = {
     responseMimeType: 'application/json',
     responseSchema: {
       type: 'OBJECT',
-      properties: { concepts: { type: 'ARRAY', items: conceptSchema, minItems: 3, maxItems: 3 } },
-      required: ['concepts'],
+      properties: {
+        concepts: { type: 'ARRAY', items: conceptSchema, minItems: 3, maxItems: 3 },
+        scenes: { type: 'ARRAY', items: sceneSchema, minItems: config.minScenes, maxItems: config.maxScenes },
+      },
+      required: ['concepts', 'scenes'],
+      propertyOrdering: ['concepts', 'scenes'],
     },
   },
 };

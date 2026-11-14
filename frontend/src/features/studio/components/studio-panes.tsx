@@ -7,6 +7,8 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { IconTile } from '@/components/ui/icon-tile';
 import { useMedia } from '@/features/media-library/api';
 import { MediaPickerDialog } from '@/features/media-library/components/media-picker-dialog';
+import { NativeSelect } from '@/components/native-select';
+import { useFolders } from '@/features/folders/api';
 import type { SourcingMode } from '@/features/media-library/types';
 import { usd, useAiVideoUsage, type AiVideoUsage } from '@/features/settings/api';
 import { TONES, type Tone } from '@/lib/tones';
@@ -53,12 +55,17 @@ type SourcingProps = {
   onChange?: (mode: SourcingMode) => void;
   pinned?: string[];
   onPinnedChange?: (ids: string[]) => void;
+  /** Media-library folder to draw from (null = whole library); picked items win over it. */
+  folderId?: string | null;
+  onFolderChange?: (folderId: string | null) => void;
 };
 
 /** Where video footage comes from: stock, the agency's own media library, or a blend of both. */
-export function SourcingPane({ mode, onChange, pinned = [], onPinnedChange }: SourcingProps) {
+export function SourcingPane({ mode, onChange, pinned = [], onPinnedChange, folderId = null, onFolderChange }: SourcingProps) {
   const interactive = !!onChange;
-  const ready = useMedia({ readyOnly: true }, { enabled: interactive });
+  const ready = useMedia({ readyOnly: true, folder: folderId }, { enabled: interactive });
+  const folders = useFolders('Media');
+  const folderName = folders.data?.find((f) => f.id === folderId)?.name;
   const readyCount = ready.data?.length;
   const [picking, setPicking] = useState(false);
   const usable = pinned.length || readyCount || 0;
@@ -121,8 +128,8 @@ export function SourcingPane({ mode, onChange, pinned = [], onPinnedChange }: So
                   : pinned.length
                     ? `${pinned.length} picked from your library.`
                     : readyCount === 0
-                      ? 'Your library is empty.'
-                      : `AI picks the best matches from your ${readyCount} ready ${readyCount === 1 ? 'item' : 'items'}.`}
+                      ? (folderId ? 'Nothing ready in this folder.' : 'Your library is empty.')
+                      : `AI matches each stop of the trip with your ${readyCount} ready ${readyCount === 1 ? 'item' : 'items'}${folderName ? ` in “${folderName}”` : ''}.`}
                 {tooFew && ` “My media” needs at least ${MIN_USER_ONLY}.`}
               </p>
               <div className="flex flex-wrap gap-2">
@@ -135,10 +142,32 @@ export function SourcingPane({ mode, onChange, pinned = [], onPinnedChange }: So
                   <Upload className="size-3.5" /> Upload
                 </Link>
               </div>
+              {!!folders.data?.length && (
+                <label className="flex items-center gap-2">
+                  <span className="shrink-0 text-muted-foreground">Folder</span>
+                  <NativeSelect
+                    aria-label="Use media from folder"
+                    className="h-8 text-xs"
+                    value={folderId ?? ''}
+                    disabled={pinned.length > 0}
+                    title={pinned.length > 0 ? 'Your picked items are used instead.' : undefined}
+                    onChange={(e) => onFolderChange?.(e.target.value || null)}
+                  >
+                    <option value="">Whole library</option>
+                    {folders.data.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name} ({f.itemCount})
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </label>
+              )}
               <MediaPickerDialog open={picking} selected={pinned} onClose={() => setPicking(false)} onConfirm={(ids) => onPinnedChange?.(ids)} />
             </>
           ) : (
-            <p className="text-muted-foreground">{pinned.length ? `${pinned.length} picked library items.` : 'Best matches from your media library.'}</p>
+            <p className="text-muted-foreground">
+              {pinned.length ? `${pinned.length} picked library items.` : folderName ? `Best matches from the “${folderName}” folder.` : 'Best matches from your media library.'}
+            </p>
           )}
         </div>
       )}

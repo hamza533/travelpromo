@@ -52,6 +52,23 @@ function cleanSlides(slides) {
   return list.map((s, i) => ({ ...s, kind: i === 0 ? 'cover' : i === list.length - 1 && list.length > 1 ? 'offer' : 'highlight' }));
 }
 
+// Itinerary stops the footage follows, in travel order (shared by the three concepts). A model that
+// leaves them out falls back to the first concept's keywords, each anchored to the destination.
+const scenes = (Array.isArray(parsed.scenes) ? parsed.scenes : [])
+  .map((s) => ({
+    place: clip(s?.place, 80),
+    query: clip(s?.query, 100),
+    broadQuery: clip(s?.broadQuery, 100),
+    description: clip(s?.description, 200),
+  }))
+  .filter((s) => s.query || s.broadQuery)
+  .slice(0, 6);
+if (scenes.length === 0) {
+  for (const keyword of cleanList(concepts[0].searchKeywords, 5)) {
+    scenes.push({ place: keyword, query: `${keyword} ${job.destination}`.slice(0, 100), broadQuery: keyword.slice(0, 100), description: keyword });
+  }
+}
+
 return concepts.map((c) => {
   const searchKeywords = cleanList(c.searchKeywords, 5);
   return {
@@ -67,6 +84,7 @@ return concepts.map((c) => {
       aiScore: Math.min(100, Math.max(0, Number(c.aiScore) || 0)),
       aiRationale: clean(c.aiRationale).slice(0, 2000),
       query: (searchKeywords[0] || job.destination).slice(0, 100),
+      scenes,
       // Still formats (absent when not requested).
       imageHeadline: clip(c.imageHeadline, 70) || null,
       bullets: cleanList(c.bullets, 3).map((b) => b.slice(0, 40)),

@@ -11,7 +11,9 @@ import type { SourcingMode } from '@/features/media-library/types';
 import { FormatPicker, Pane, SOURCES, SourcingPane, StudioFrame } from '@/features/studio/components/studio-panes';
 import { MusicPane } from '@/features/music/components/music-pane';
 import type { MusicMode } from '@/features/music/types';
+import type { ReelStyle } from '../types';
 import { StyleSamplesPane, type CampaignSamples } from '@/features/samples/components/style-samples-pane';
+import { REEL_STYLES, ReelStylePane } from './reel-style-pane';
 import { FORMAT_LABELS, type PostFormat } from '@/features/library/types';
 import { toast } from 'sonner';
 import { useTours } from '@/features/tours/api';
@@ -126,6 +128,9 @@ function BuilderForm({ initialTour, tours }: { initialTour: Tour | null; tours: 
   const [music, setMusic] = useState<{ mode: MusicMode; trackId: string | null }>({ mode: 'Auto', trackId: null });
   // ── Style samples uploaded just for this campaign (other formats use the agency's).
   const [samples, setSamples] = useState<CampaignSamples>({});
+  // ── Reels: video clips by default; library media may come from one folder.
+  const [reelStyle, setReelStyle] = useState<ReelStyle>('Videos');
+  const [sourceFolderId, setSourceFolderId] = useState<string | null>(null);
   const postCount = formats.length * 3;
 
   // ── AI draft: free-text notes → form fields (the user reviews before generating).
@@ -170,6 +175,8 @@ function BuilderForm({ initialTour, tours }: { initialTour: Tour | null; tours: 
         musicMode: formats.includes('Reel') ? music.mode : 'Auto',
         musicTrackId: formats.includes('Reel') && music.mode === 'Track' ? music.trackId : null,
         sampleIds: formats.map((f) => samples[f]).filter((id): id is string => !!id),
+        reelStyle,
+        sourceFolderId: sourcingMode === 'StockOnly' || sourcingMode === 'AiGenerated' ? null : sourceFolderId,
       },
       {
         onSuccess: (campaign) => router.push(`/create/${campaign.id}`),
@@ -204,7 +211,10 @@ function BuilderForm({ initialTour, tours }: { initialTour: Tour | null; tours: 
               onChange={setChosenMode}
               pinned={pinned}
               onPinnedChange={setPinned}
+              folderId={sourceFolderId}
+              onFolderChange={setSourceFolderId}
             />
+            {formats.includes('Reel') && <ReelStylePane value={reelStyle} onChange={setReelStyle} />}
             {formats.includes('Reel') && <MusicPane mode={music.mode} trackId={music.trackId} onChange={(mode, trackId) => setMusic({ mode, trackId })} />}
             <Pane title="Tips" icon={Lightbulb} tone="amber">
               <ul className="space-y-2 text-xs text-muted-foreground">
@@ -427,6 +437,12 @@ function BuilderForm({ initialTour, tours }: { initialTour: Tour | null; tours: 
                   <div>
                     <dt className="text-muted-foreground">Music</dt>
                     <dd className="font-medium">{music.mode === 'Auto' ? 'Automatic' : music.mode === 'None' ? 'No music' : 'Your chosen track'}</dd>
+                  </div>
+                )}
+                {formats.includes('Reel') && (
+                  <div>
+                    <dt className="text-muted-foreground">Reel footage</dt>
+                    <dd className="font-medium">{REEL_STYLES.find((s) => s.style === reelStyle)?.label}</dd>
                   </div>
                 )}
                 <div>

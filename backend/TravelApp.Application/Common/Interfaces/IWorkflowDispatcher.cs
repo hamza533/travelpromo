@@ -19,7 +19,9 @@ public sealed record GenerationWorkflowRequest(
     bool UseOwnModelForCopy = false,
     MusicPayload? Music = null,
     // The agency's example posts (style guidance), at most one per requested format.
-    IReadOnlyList<SamplePayload>? Samples = null);
+    IReadOnlyList<SamplePayload>? Samples = null,
+    // "Videos" | "BestMatch" | "Photos": what Reel scenes are built from, stop by stop.
+    string ReelStyle = "Videos");
 
 /// <summary>
 /// Reel soundtracks. Mode "Auto": the workflow picks a track whose mood matches each idea (else the
@@ -39,7 +41,12 @@ public sealed record SamplePayload(
     string? MusicMood);
 
 /// <summary>Footage source and, unless stock-only, the library candidates the workflow ranks per scene.</summary>
-public sealed record SourcingPayload(string Mode, IReadOnlyList<UserMediaPayload> Assets, AiFootagePayload? Ai = null);
+public sealed record SourcingPayload(
+    string Mode,
+    IReadOnlyList<UserMediaPayload> Assets,
+    AiFootagePayload? Ai = null,
+    // The agency chose these items (a folder or specific picks): in Blend they win their stops.
+    bool Chosen = false);
 
 /// <summary>
 /// AI-generated footage for this round. <see cref="ClipsPerConcept"/> new clips are made per concept
@@ -58,7 +65,10 @@ public sealed record UserMediaPayload(
     string Title,
     IReadOnlyList<string> Tags,
     string? Description,
-    float[]? Embedding);
+    float[]? Embedding,
+    // Matching hints: the folder it sits in and a meaningful original file name (camera names left out).
+    string? FolderName = null,
+    string? FileName = null);
 
 /// <summary>An upload to normalize (renderer) and analyse (Gemini vision + embedding).</summary>
 public sealed record MediaProcessingWorkflowRequest(

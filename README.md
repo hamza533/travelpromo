@@ -5,7 +5,7 @@ agency review and request revisions, then publishes the approved video to Facebo
 optionally creates a (paused) Meta ad.
 
 ```
-Next.js 16 ──/api/backend/*──▶ .NET 10 API ──signed webhook──▶ n8n ──▶ Gemini · Pexels · Pixabay
+Next.js 16 ──/api/backend/*──▶ .NET 10 API ──signed webhook──▶ n8n ──▶ Gemini · Pixabay
  (BFF, httpOnly JWT)            │  Postgres                    │
                                 ◀──── signed callbacks ────────┤──▶ Remotion renderer ──▶ MP4s
                                                                └──▶ Meta Graph / Marketing API
@@ -86,6 +86,19 @@ the Next.js server (port 9229).
   plain `real[]` column: matching runs in n8n over at most 60 candidates, so no pgvector (switching
   the Alpine Postgres image to the Debian-based pgvector one would risk index corruption from the
   different text collation).
+- **Footage follows the itinerary.**
+  - **Stops:** the AI lists the trip's stops in travel order. Each stop has an exact search ("Attabad Lake Hunza") and an unambiguous visual fallback ("turquoise mountain lake boat").
+  - **Search:** each stop is searched on Pixabay, videos and photos. (Pexels was removed: it no longer issues keys.)
+  - **Ranking:** every result and library item is scored by meaning against the stop (`gemini-embedding-001`). Results below `minStockSimilarity` are dropped, so "cones" never brings ice cream. If the embedding step fails, a strict word match is used instead.
+  - **Your library:**
+    - Matched per stop, using its title, tags, AI description, folder name and a meaningful original file name.
+    - In Blend, an item wins its stop when it's labelled for the place or fits as well as stock (`ownScoreMargin`), and always when the campaign uses a chosen folder or picked items.
+    - A campaign can draw from one media folder ("Folder" in the Footage pane).
+  - **Reel footage** (campaign setting):
+    - **Video clips** (default): the best clip per stop, used only if it scores within `videoScoreMargin` of the stop's best photo; otherwise that photo.
+    - **Best match:** clip or photo per stop.
+    - **Photos:** photos only.
+  - **Tuning:** settings are at the top of `n8n/src/generate/prepare-job.js`. Video-clip Reels take longer to render than photo Reels (about 2.5 min vs 45 s each on this PC).
 - **Formats.** A campaign produces any of **Reel** (9:16 MP4), **Image post** (4:5 JPEG),
   **Carousel** (4–5 4:5 JPEG slides) and **Story** (9:16 JPEG, no caption): one post per format ×
   concept. The stills are Remotion `<Still>` compositions in `frontend/src/remotion/stills.tsx`,

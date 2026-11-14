@@ -20,17 +20,15 @@ n8n/
 
 ## Setting up credentials (once)
 
-The workflows reference three credentials by fixed id. Placeholders were imported for you; paste
-your real keys into them in the n8n UI. Keys never go into this repo.
+The workflows reference two credentials by fixed id. Placeholders were imported for you; paste
+your real keys into them in the n8n UI. Keys never go into this repo. (Pexels was dropped: it no
+longer issues keys. Pixabay now supplies both stock photos and stock video clips.)
 
 1. **Google AI Studio (Gemini)** — free tier
    1. Go to <https://aistudio.google.com/apikey>, sign in, click **Create API key**, copy it.
    2. In n8n (<http://localhost:5678>) open **Overview → Credentials → Gemini API key**.
    3. Leave *Name* as `x-goog-api-key`; paste the key into *Value*; **Save**.
-2. **Pexels** — free
-   1. Go to <https://www.pexels.com/api/>, sign in, request a key (instant), copy it.
-   2. Open **Credentials → Pexels API key**; leave *Name* as `Authorization`; paste the key into *Value*; **Save**.
-3. **Pixabay** — free
+2. **Pixabay** (photos and videos) — free
    1. Sign in at <https://pixabay.com>, then open <https://pixabay.com/api/docs/> — your key is shown under *Parameters → key*.
    2. Open **Credentials → Pixabay API key**; leave *Name* as `key`; paste the key into *Value*; **Save**.
 
@@ -90,7 +88,7 @@ and fills the remaining scenes with stock.
 |---|---|
 | `n8n rejected /webhook/... with HTTP 404` | Workflow not imported/published, or n8n not restarted after publishing |
 | `Gemini: concepts: HTTP 400: API key not valid` | Gemini credential still has the placeholder |
-| `Assemble render jobs: No stock media for any concept` | Pexels/Pixabay keys invalid, or no portrait results for the keywords |
+| `Assemble render jobs: No stock footage matched the itinerary's stops` | Pixabay key invalid, or nothing found that really matches the stops (check the "Rank requests" and "Gemini: embed stock" outputs) |
 | `All renders failed: ...` | Renderer not running (added in Phase 4) or a render error |
 | Anything Gemini-based fails with `Try spacing your requests out using the batching settings` | That's n8n's wording for HTTP **429**: the Gemini key's free quota is used up. Wait for the reset, or enable billing on the key |
 | Media stays untagged; API log says `AI analysis incomplete: … 503` | Gemini free tier was overloaded; the item is still usable with your own tags |

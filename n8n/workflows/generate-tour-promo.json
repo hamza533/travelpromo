@@ -13,7 +13,7 @@
         -260
       ],
       "parameters": {
-        "content": "## TravelApp - Generate tour promo\n\nTriggered by the .NET API (`POST /webhook/generate-tour-promo`, HMAC-signed).\n\nGemini writes 3 concepts -> Pexels/Pixabay portrait media (and/or the agency's own library, ranked per scene by Gemini embeddings + tags) -> Remotion renders into media storage -> signed callback to `/api/webhooks/n8n/content-ready` (draft posts).\n\nAny failing step reports `succeeded: false`, so the campaign becomes **Failed** (retryable) instead of hanging.\n\n**AI footage** (opt-in, paid): Gemini Omni Flash makes the clips the backend reserved; stock fills the rest and replaces failed clips. Made clips are reported so the API can bill them against the monthly allowance and add them to the media library.\n\nCode nodes are generated from `n8n/src` - edit there and rebuild.",
+        "content": "## TravelApp - Generate tour promo\n\nTriggered by the .NET API (`POST /webhook/generate-tour-promo`, HMAC-signed).\n\nGemini writes 3 concepts and the itinerary's stops in travel order -> Pixabay videos + photos per stop (exact place, then a broad fallback) and the agency's own library, all ranked against each stop by Gemini embeddings (off-topic results dropped) -> Reels follow the stops (video clips, best match or photos) -> Remotion renders into media storage -> signed callback to `/api/webhooks/n8n/content-ready` (draft posts).\n\nAny failing step reports `succeeded: false`, so the campaign becomes **Failed** (retryable) instead of hanging.\n\n**AI footage** (opt-in, paid): Gemini Omni Flash makes the clips the backend reserved; stock fills the rest and replaces failed clips. Made clips are reported so the API can bill them against the monthly allowance and add them to the media library.\n\nCode nodes are generated from `n8n/src` - edit there and rebuild.",
         "width": 560,
         "height": 300
       }
@@ -128,7 +128,7 @@
         220
       ],
       "parameters": {
-        "jsCode": "// Job payload from the backend + pipeline settings + the Gemini request.\n// Input: the verified payload (Respond to Webhook passes its input through).\nconst job = $input.first().json.payload;\n\n// ── Settings — edit here ──────────────────────────────────────────────────────\nconst config = {\n  geminiModel: 'gemini-flash-latest',\n  // Tried when the primary model still fails after retries (e.g. 503 \"high demand\").\n  geminiFallbackModel: 'gemini-flash-lite-latest',\n  // Must match the model (and dimensionality) the media workflow embeds library assets with.\n  embeddingModel: 'gemini-embedding-001',\n  embeddingDimensions: 768,\n  // AI footage (sourcing mode AiGenerated). Veo left the Gemini API on 2026-10-22; Omni Flash is its\n  // successor there (~$0.07/s at 720p, no free tier). Clip count/length come from the backend.\n  omniModel: 'gemini-omni-1.2-flash',\n  rendererUrl: $env.TRAVELAPP_RENDERER_URL || 'http://renderer:3100',\n  backendUrl: $env.TRAVELAPP_BACKEND_URL || 'http://backend:5000',\n  targetVideoSeconds: 20,\n};\n\nconst CONCEPTS = ['Adventure', 'Luxury', 'Value'];\n// Formats to write copy for (older payloads don't send any → Reel only).\nconst formats = job.formats?.length ? job.formats : ['Reel'];\nconst wants = (f) => formats.includes(f);\nconst MUSIC_MOODS = ['upbeat', 'cinematic', 'chill', 'epic', 'romantic'];\n\nconst it = job.itinerary;\nconst brand = job.brandKit;\n// Agency defaults from Settings → Preferences (older payloads may not carry them).\nconst prefs = job.preferences ?? { captionLanguage: 'English', toneOfVoice: 'Friendly', useEmojis: false, defaultCallToAction: 'Book now' };\n\nconst TONES = {\n  Friendly: 'warm, upbeat and conversational',\n  Luxury: 'refined, elegant and exclusive',\n  Adventurous: 'energetic, bold and thrilling',\n  Professional: 'clear, trustworthy and informative',\n};\n\n// The agency's example posts (one per format): match their style, never their facts.\nconst SAMPLE_LABEL = { Reel: 'Reels', ImagePost: 'image posts', Carousel: 'carousels', Story: 'stories' };\nconst TEXT_AMOUNT = { minimal: 'very little on-screen text', moderate: 'a moderate amount of on-screen text', heavy: 'plenty of on-screen text' };\nconst samples = (job.samples ?? []).filter((s) => formats.includes(s.format) && s.styleNotes);\nconst sampleGuide = samples.length\n  ? `\\n\\nThe agency gave example posts they like. Match each format's style (hook style and length, tone, text amount,\nemoji and hashtag use, call to action) while following all the rules above. Never copy facts, places, prices or\nwording from the examples.\\n${samples.map((s) => [\n      `${SAMPLE_LABEL[s.format] ?? s.format}: ${s.styleNotes}`,\n      s.textDensity ? `  Aim for ${TEXT_AMOUNT[s.textDensity] ?? s.textDensity}.` : null,\n      s.format === 'Reel' && s.pace ? `  Pace: ${s.pace}${s.pace === 'fast' ? ' (short punchy onScreenText lines)' : s.pace === 'slow' ? ' (fewer, calmer onScreenText lines)' : ''}.` : null,\n      s.format === 'Reel' && s.musicMood ? `  Prefer the music mood \"${s.musicMood}\" unless an angle clearly needs another.` : null,\n      s.exampleCaption ? `  Their example caption (for voice, length and emoji use only):\\n  \"\"\"${String(s.exampleCaption).slice(0, 800)}\"\"\"` : null,\n    ].filter(Boolean).join('\\n')).join('\\n')}`\n  : '';\n\nconst systemPrompt = `You are a senior short-form video copywriter for tour and travel agencies.\nYou write concepts for Instagram and Facebook promos: ${formats.map((f) => ({ Reel: `9:16 Reels (${config.targetVideoSeconds}-30 seconds)`, ImagePost: '4:5 feed image posts', Carousel: '4:5 swipeable carousels', Story: '9:16 story images' })[f]).join(', ')}.\nWrite hook, caption, onScreenText and callToAction in ${prefs.captionLanguage}, in a ${TONES[prefs.toneOfVoice] ?? TONES.Friendly} tone.\nReturn exactly three concepts, one per angle:\n- Adventure: thrill, discovery, activities.\n- Luxury: comfort, exclusivity, premium experiences.\n- Value: what is included, savings, price-to-experience ratio.\nRules:\n- hook: the first line on screen, max 80 characters, scroll-stopping, no emojis.\n- caption: 2-4 sentences for the post, max 600 characters, ends with a call to action, no hashtags.${prefs.useEmojis ? ' Use 1-3 fitting emojis.' : ' No emojis.'}\n- hashtags: 5-10 relevant hashtags without the # sign, no spaces.\n- searchKeywords: exactly 5 stock-footage search phrases IN ENGLISH (whatever the caption language) of 1-3 words, concrete visual subjects\n  (e.g. \"rice terrace aerial\", \"infinity pool sunset\"), shootable in portrait, no brand names. Put the most\n  representative phrase first.\n- onScreenText: 3-5 short animated caption lines, max 40 characters each, in viewing order.\n- callToAction: max 25 characters; the agency's usual one is \"${prefs.defaultCallToAction}\" — use it or a close variant.\n- musicMood: one of ${MUSIC_MOODS.join(', ')}.\n- aiScore: 0-100, your predicted engagement for this agency's audience relative to the other two concepts.\n- aiRationale: one sentence explaining the score.${wants('ImagePost') || wants('Carousel') ? `\n- imageHeadline: headline for a 4:5 feed image, max 55 characters, no emojis.` : ''}${wants('ImagePost') ? `\n- bullets: exactly 3 selling points for the image post, max 32 characters each, no emojis.` : ''}${wants('Carousel') ? `\n- slides: 4 or 5 swipeable carousel cards in order. The first has kind \"cover\" (a teaser title), the last\n  has kind \"offer\" (the package name as title and what is included as text), the ones between have kind\n  \"highlight\" (one highlight each). title max 45 characters, text max 110 characters, no emojis.` : ''}${wants('Story') ? `\n- storyHeadline: 2-6 punchy words for a 9:16 story image, max 40 characters, no emojis.\n- storyCallToAction: max 20 characters, an action that fits stories (e.g. \"DM us to book\").` : ''}\nOnly use facts present in the package details. Never invent prices, dates or inclusions.\nWhen you mention the price, state it with its basis exactly as given (per person, or for the whole package).${sampleGuide}`;\n\nconst lines = [\n  `Agency: ${brand.agencyName}`,\n  `Package: ${it.title}`,\n  `Destination: ${job.destination}`,\n  `Duration: ${it.durationDays} days`,\n  it.priceBasis === 'Total'\n    ? `Price: ${it.priceFrom} ${it.currency} for the whole package (total, not per person)`\n    : `Price: from ${it.priceFrom} ${it.currency} per person`,\n  it.targetAudience ? `Target audience: ${it.targetAudience}` : null,\n  it.highlights?.length ? `Highlights:\\n- ${it.highlights.join('\\n- ')}` : null,\n  `Itinerary:\\n${String(it.itinerary).slice(0, 6000)}`,\n  job.revisionNotes\n    ? `\\nThe client reviewed the previous drafts and asked for these changes. Apply them to all three concepts:\\n${job.revisionNotes}`\n    : null,\n].filter(Boolean);\n\nconst conceptSchema = {\n  type: 'OBJECT',\n  properties: {\n    concept: { type: 'STRING', format: 'enum', enum: CONCEPTS },\n    hook: { type: 'STRING' },\n    caption: { type: 'STRING' },\n    hashtags: { type: 'ARRAY', items: { type: 'STRING' } },\n    searchKeywords: { type: 'ARRAY', items: { type: 'STRING' }, minItems: 5, maxItems: 5 },\n    onScreenText: { type: 'ARRAY', items: { type: 'STRING' } },\n    callToAction: { type: 'STRING' },\n    musicMood: { type: 'STRING', format: 'enum', enum: MUSIC_MOODS },\n    aiScore: { type: 'NUMBER' },\n    aiRationale: { type: 'STRING' },\n  },\n  required: ['concept', 'hook', 'caption', 'hashtags', 'searchKeywords', 'onScreenText', 'callToAction', 'musicMood', 'aiScore', 'aiRationale'],\n  propertyOrdering: ['concept', 'hook', 'caption', 'hashtags', 'searchKeywords', 'onScreenText', 'callToAction', 'musicMood', 'aiScore', 'aiRationale'],\n};\n\n// Per-format copy, only for the formats this round renders (keeps the response small).\nconst extra = {};\nif (wants('ImagePost') || wants('Carousel')) extra.imageHeadline = { type: 'STRING' };\nif (wants('ImagePost')) extra.bullets = { type: 'ARRAY', items: { type: 'STRING' }, minItems: 3, maxItems: 3 };\nif (wants('Carousel')) {\n  extra.slides = {\n    type: 'ARRAY',\n    minItems: 4,\n    maxItems: 5,\n    items: {\n      type: 'OBJECT',\n      properties: {\n        kind: { type: 'STRING', format: 'enum', enum: ['cover', 'highlight', 'offer'] },\n        title: { type: 'STRING' },\n        text: { type: 'STRING' },\n      },\n      required: ['kind', 'title', 'text'],\n      propertyOrdering: ['kind', 'title', 'text'],\n    },\n  };\n}\nif (wants('Story')) {\n  extra.storyHeadline = { type: 'STRING' };\n  extra.storyCallToAction = { type: 'STRING' };\n}\nObject.assign(conceptSchema.properties, extra);\nconceptSchema.required.push(...Object.keys(extra));\nconceptSchema.propertyOrdering.push(...Object.keys(extra));\n\nconst geminiRequest = {\n  systemInstruction: { parts: [{ text: systemPrompt }] },\n  contents: [{ role: 'user', parts: [{ text: lines.join('\\n') }] }],\n  generationConfig: {\n    temperature: 0.9,\n    responseMimeType: 'application/json',\n    responseSchema: {\n      type: 'OBJECT',\n      properties: { concepts: { type: 'ARRAY', items: conceptSchema, minItems: 3, maxItems: 3 } },\n      required: ['concepts'],\n    },\n  },\n};\n\nreturn [{ json: { job, config, geminiRequest } }];"
+        "jsCode": "// Job payload from the backend + pipeline settings + the Gemini request.\n// Input: the verified payload (Respond to Webhook passes its input through).\nconst job = $input.first().json.payload;\n\n// ── Settings — edit here ──────────────────────────────────────────────────────\nconst config = {\n  geminiModel: 'gemini-flash-latest',\n  // Tried when the primary model still fails after retries (e.g. 503 \"high demand\").\n  geminiFallbackModel: 'gemini-flash-lite-latest',\n  // Must match the model (and dimensionality) the media workflow embeds library assets with.\n  embeddingModel: 'gemini-embedding-001',\n  embeddingDimensions: 768,\n  // AI footage (sourcing mode AiGenerated). Veo left the Gemini API on 2026-10-22; Omni Flash is its\n  // successor there (~$0.07/s at 720p, no free tier). Clip count/length come from the backend.\n  omniModel: 'gemini-omni-1.2-flash',\n  rendererUrl: $env.TRAVELAPP_RENDERER_URL || 'http://renderer:3100',\n  backendUrl: $env.TRAVELAPP_BACKEND_URL || 'http://backend:5000',\n  targetVideoSeconds: 20,\n  // Itinerary stops the footage follows (one Reel scene each), and stock results kept per search.\n  minScenes: 4,\n  maxScenes: 6,\n  stockPerQuery: 4,\n  // Stock results less similar than this to their stop are dropped (gemini-embedding-001 cosine).\n  minStockSimilarity: 0.62,\n  minLibrarySimilarity: 0.58,\n  // \"Video clips\" Reels: a clip is used for a stop only if it scores within this of the stop's best photo.\n  videoScoreMargin: 0.1,\n  // Blend: the agency's own item wins a stop if it scores within this of the best stock result\n  // (always, when the agency chose a folder or specific items).\n  ownScoreMargin: 0.03,\n};\n\nconst CONCEPTS = ['Adventure', 'Luxury', 'Value'];\n// Formats to write copy for (older payloads don't send any → Reel only).\nconst formats = job.formats?.length ? job.formats : ['Reel'];\nconst wants = (f) => formats.includes(f);\nconst MUSIC_MOODS = ['upbeat', 'cinematic', 'chill', 'epic', 'romantic'];\n\nconst it = job.itinerary;\nconst brand = job.brandKit;\n// Agency defaults from Settings → Preferences (older payloads may not carry them).\nconst prefs = job.preferences ?? { captionLanguage: 'English', toneOfVoice: 'Friendly', useEmojis: false, defaultCallToAction: 'Book now' };\n\nconst TONES = {\n  Friendly: 'warm, upbeat and conversational',\n  Luxury: 'refined, elegant and exclusive',\n  Adventurous: 'energetic, bold and thrilling',\n  Professional: 'clear, trustworthy and informative',\n};\n\n// The agency's example posts (one per format): match their style, never their facts.\nconst SAMPLE_LABEL = { Reel: 'Reels', ImagePost: 'image posts', Carousel: 'carousels', Story: 'stories' };\nconst TEXT_AMOUNT = { minimal: 'very little on-screen text', moderate: 'a moderate amount of on-screen text', heavy: 'plenty of on-screen text' };\nconst samples = (job.samples ?? []).filter((s) => formats.includes(s.format) && s.styleNotes);\nconst sampleGuide = samples.length\n  ? `\\n\\nThe agency gave example posts they like. Match each format's style (hook style and length, tone, text amount,\nemoji and hashtag use, call to action) while following all the rules above. Never copy facts, places, prices or\nwording from the examples.\\n${samples.map((s) => [\n      `${SAMPLE_LABEL[s.format] ?? s.format}: ${s.styleNotes}`,\n      s.textDensity ? `  Aim for ${TEXT_AMOUNT[s.textDensity] ?? s.textDensity}.` : null,\n      s.format === 'Reel' && s.pace ? `  Pace: ${s.pace}${s.pace === 'fast' ? ' (short punchy onScreenText lines)' : s.pace === 'slow' ? ' (fewer, calmer onScreenText lines)' : ''}.` : null,\n      s.format === 'Reel' && s.musicMood ? `  Prefer the music mood \"${s.musicMood}\" unless an angle clearly needs another.` : null,\n      s.exampleCaption ? `  Their example caption (for voice, length and emoji use only):\\n  \"\"\"${String(s.exampleCaption).slice(0, 800)}\"\"\"` : null,\n    ].filter(Boolean).join('\\n')).join('\\n')}`\n  : '';\n\nconst systemPrompt = `You are a senior short-form video copywriter for tour and travel agencies.\nYou write concepts for Instagram and Facebook promos: ${formats.map((f) => ({ Reel: `9:16 Reels (${config.targetVideoSeconds}-30 seconds)`, ImagePost: '4:5 feed image posts', Carousel: '4:5 swipeable carousels', Story: '9:16 story images' })[f]).join(', ')}.\nWrite hook, caption, onScreenText and callToAction in ${prefs.captionLanguage}, in a ${TONES[prefs.toneOfVoice] ?? TONES.Friendly} tone.\nReturn exactly three concepts, one per angle:\n- Adventure: thrill, discovery, activities.\n- Luxury: comfort, exclusivity, premium experiences.\n- Value: what is included, savings, price-to-experience ratio.\nRules:\n- hook: the first line on screen, max 80 characters, scroll-stopping, no emojis.\n- caption: 2-4 sentences for the post, max 600 characters, ends with a call to action, no hashtags.${prefs.useEmojis ? ' Use 1-3 fitting emojis.' : ' No emojis.'}\n- hashtags: 5-10 relevant hashtags without the # sign, no spaces.\n- searchKeywords: exactly 5 stock-footage search phrases IN ENGLISH (whatever the caption language) of 1-3 words, concrete visual subjects\n  (e.g. \"rice terrace aerial\", \"infinity pool sunset\"), shootable in portrait, no brand names. Put the most\n  representative phrase first.\n- onScreenText: 3-5 short animated caption lines, max 40 characters each, in viewing order.\n- callToAction: max 25 characters; the agency's usual one is \"${prefs.defaultCallToAction}\" — use it or a close variant.\n- musicMood: one of ${MUSIC_MOODS.join(', ')}.\n- aiScore: 0-100, your predicted engagement for this agency's audience relative to the other two concepts.\n- aiRationale: one sentence explaining the score.${wants('ImagePost') || wants('Carousel') ? `\n- imageHeadline: headline for a 4:5 feed image, max 55 characters, no emojis.` : ''}${wants('ImagePost') ? `\n- bullets: exactly 3 selling points for the image post, max 32 characters each, no emojis.` : ''}${wants('Carousel') ? `\n- slides: 4 or 5 swipeable carousel cards in order. The first has kind \"cover\" (a teaser title), the last\n  has kind \"offer\" (the package name as title and what is included as text), the ones between have kind\n  \"highlight\" (one highlight each). title max 45 characters, text max 110 characters, no emojis.` : ''}${wants('Story') ? `\n- storyHeadline: 2-6 punchy words for a 9:16 story image, max 40 characters, no emojis.\n- storyCallToAction: max 20 characters, an action that fits stories (e.g. \"DM us to book\").` : ''}\nOnly use facts present in the package details. Never invent prices, dates or inclusions.\nWhen you mention the price, state it with its basis exactly as given (per person, or for the whole package).\n\nAlso return \"scenes\": the ${config.minScenes}-${config.maxScenes} visual stops of THIS itinerary in travel order, which the videos and images\nwill show one after another (shared by all three concepts). For each scene:\n- place: the stop as named in the itinerary (e.g. \"Attabad Lake\"); only places and activities that are in the package.\n- query: an English stock-photo search for exactly that place, including the region or country (e.g. \"Attabad Lake Hunza\").\n- broadQuery: an English search of 2-4 concrete visual words that shows the same kind of scene anywhere, for when the\n  exact place has no stock footage (e.g. \"turquoise mountain lake boat\"). Avoid words with another common meaning:\n  write \"jagged mountain peaks\", never \"cones\"; \"historic stone fort\", never \"fort\" alone.\n- description: one sentence (max 140 characters) describing the ideal shot, used to check that footage really matches.\n${sampleGuide}`;\n\nconst lines = [\n  `Agency: ${brand.agencyName}`,\n  `Package: ${it.title}`,\n  `Destination: ${job.destination}`,\n  `Duration: ${it.durationDays} days`,\n  it.priceBasis === 'Total'\n    ? `Price: ${it.priceFrom} ${it.currency} for the whole package (total, not per person)`\n    : `Price: from ${it.priceFrom} ${it.currency} per person`,\n  it.targetAudience ? `Target audience: ${it.targetAudience}` : null,\n  it.highlights?.length ? `Highlights:\\n- ${it.highlights.join('\\n- ')}` : null,\n  `Itinerary:\\n${String(it.itinerary).slice(0, 6000)}`,\n  job.revisionNotes\n    ? `\\nThe client reviewed the previous drafts and asked for these changes. Apply them to all three concepts:\\n${job.revisionNotes}`\n    : null,\n].filter(Boolean);\n\nconst conceptSchema = {\n  type: 'OBJECT',\n  properties: {\n    concept: { type: 'STRING', format: 'enum', enum: CONCEPTS },\n    hook: { type: 'STRING' },\n    caption: { type: 'STRING' },\n    hashtags: { type: 'ARRAY', items: { type: 'STRING' } },\n    searchKeywords: { type: 'ARRAY', items: { type: 'STRING' }, minItems: 5, maxItems: 5 },\n    onScreenText: { type: 'ARRAY', items: { type: 'STRING' } },\n    callToAction: { type: 'STRING' },\n    musicMood: { type: 'STRING', format: 'enum', enum: MUSIC_MOODS },\n    aiScore: { type: 'NUMBER' },\n    aiRationale: { type: 'STRING' },\n  },\n  required: ['concept', 'hook', 'caption', 'hashtags', 'searchKeywords', 'onScreenText', 'callToAction', 'musicMood', 'aiScore', 'aiRationale'],\n  propertyOrdering: ['concept', 'hook', 'caption', 'hashtags', 'searchKeywords', 'onScreenText', 'callToAction', 'musicMood', 'aiScore', 'aiRationale'],\n};\n\n// Per-format copy, only for the formats this round renders (keeps the response small).\nconst extra = {};\nif (wants('ImagePost') || wants('Carousel')) extra.imageHeadline = { type: 'STRING' };\nif (wants('ImagePost')) extra.bullets = { type: 'ARRAY', items: { type: 'STRING' }, minItems: 3, maxItems: 3 };\nif (wants('Carousel')) {\n  extra.slides = {\n    type: 'ARRAY',\n    minItems: 4,\n    maxItems: 5,\n    items: {\n      type: 'OBJECT',\n      properties: {\n        kind: { type: 'STRING', format: 'enum', enum: ['cover', 'highlight', 'offer'] },\n        title: { type: 'STRING' },\n        text: { type: 'STRING' },\n      },\n      required: ['kind', 'title', 'text'],\n      propertyOrdering: ['kind', 'title', 'text'],\n    },\n  };\n}\nif (wants('Story')) {\n  extra.storyHeadline = { type: 'STRING' };\n  extra.storyCallToAction = { type: 'STRING' };\n}\nObject.assign(conceptSchema.properties, extra);\nconceptSchema.required.push(...Object.keys(extra));\nconceptSchema.propertyOrdering.push(...Object.keys(extra));\n\nconst sceneSchema = {\n  type: 'OBJECT',\n  properties: { place: { type: 'STRING' }, query: { type: 'STRING' }, broadQuery: { type: 'STRING' }, description: { type: 'STRING' } },\n  required: ['place', 'query', 'broadQuery', 'description'],\n  propertyOrdering: ['place', 'query', 'broadQuery', 'description'],\n};\n\nconst geminiRequest = {\n  systemInstruction: { parts: [{ text: systemPrompt }] },\n  contents: [{ role: 'user', parts: [{ text: lines.join('\\n') }] }],\n  generationConfig: {\n    temperature: 0.9,\n    responseMimeType: 'application/json',\n    responseSchema: {\n      type: 'OBJECT',\n      properties: {\n        concepts: { type: 'ARRAY', items: conceptSchema, minItems: 3, maxItems: 3 },\n        scenes: { type: 'ARRAY', items: sceneSchema, minItems: config.minScenes, maxItems: config.maxScenes },\n      },\n      required: ['concepts', 'scenes'],\n      propertyOrdering: ['concepts', 'scenes'],\n    },\n  },\n};\n\nreturn [{ json: { job, config, geminiRequest } }];"
       }
     },
     {
@@ -284,7 +284,7 @@
         220
       ],
       "parameters": {
-        "jsCode": "// Parses Gemini's structured output into one item per concept and sanitizes every field\n// to the limits the backend validates. Each item's `query` drives the stock media searches.\nconst { job } = $('Prepare job').first().json;\nconst response = $input.first().json;\n\nconst candidate = response.candidates?.[0];\nconst text = (candidate?.content?.parts ?? []).map((p) => p.text ?? '').join('');\nif (!text) throw new Error(`Gemini returned no content (finishReason: ${candidate?.finishReason ?? 'unknown'}).`);\n\nlet parsed;\ntry {\n  parsed = JSON.parse(text);\n} catch {\n  throw new Error('Gemini returned text that is not valid JSON.');\n}\n\nconst CONCEPTS = ['Adventure', 'Luxury', 'Value'];\nconst clean = (value) => String(value ?? '').trim();\nconst cleanList = (values, max) => (Array.isArray(values) ? values : []).map(clean).filter(Boolean).slice(0, max);\n\nconst seen = new Set();\nconst concepts = [];\nfor (const c of parsed.concepts ?? []) {\n  if (!CONCEPTS.includes(c.concept) || seen.has(c.concept)) continue;\n  seen.add(c.concept);\n  concepts.push(c);\n}\nif (concepts.length === 0) throw new Error('Gemini returned no usable concepts.');\n\n// Agency default hashtags (Settings → Preferences) come first, then the AI's, de-duplicated.\nconst defaultHashtags = job.preferences?.defaultHashtags ?? [];\nconst defaultCallToAction = job.preferences?.defaultCallToAction || 'Book now';\nconst normalizeTag = (h) => h.replace(/^#+/, '').replace(/\\s+/g, '');\nconst mergeHashtags = (aiTags) => {\n  const seen = new Set();\n  return [...defaultHashtags, ...aiTags].map(normalizeTag).filter((tag) => {\n    const key = tag.toLowerCase();\n    if (!tag || seen.has(key)) return false;\n    seen.add(key);\n    return true;\n  }).slice(0, 30);\n};\n\nconst clip = (value, max) => clean(value).slice(0, max);\n\n// Carousel: cover first, offer last, highlights between; tolerate the model getting kinds wrong.\nfunction cleanSlides(slides) {\n  const list = (Array.isArray(slides) ? slides : [])\n    .map((s) => ({ kind: s?.kind, title: clip(s?.title, 60), text: clip(s?.text, 140) }))\n    .filter((s) => s.title)\n    .slice(0, 5);\n  return list.map((s, i) => ({ ...s, kind: i === 0 ? 'cover' : i === list.length - 1 && list.length > 1 ? 'offer' : 'highlight' }));\n}\n\nreturn concepts.map((c) => {\n  const searchKeywords = cleanList(c.searchKeywords, 5);\n  return {\n    json: {\n      concept: c.concept,\n      hook: clean(c.hook).slice(0, 300),\n      caption: clean(c.caption).slice(0, 2200),\n      hashtags: mergeHashtags(cleanList(c.hashtags, 30)),\n      searchKeywords,\n      onScreenText: cleanList(c.onScreenText, 5).map((line) => line.slice(0, 60)),\n      callToAction: clean(c.callToAction).slice(0, 40) || defaultCallToAction,\n      musicMood: clean(c.musicMood) || 'upbeat',\n      aiScore: Math.min(100, Math.max(0, Number(c.aiScore) || 0)),\n      aiRationale: clean(c.aiRationale).slice(0, 2000),\n      query: (searchKeywords[0] || job.destination).slice(0, 100),\n      // Still formats (absent when not requested).\n      imageHeadline: clip(c.imageHeadline, 70) || null,\n      bullets: cleanList(c.bullets, 3).map((b) => b.slice(0, 40)),\n      slides: cleanSlides(c.slides),\n      storyHeadline: clip(c.storyHeadline, 50) || null,\n      storyCallToAction: clip(c.storyCallToAction, 25) || null,\n    },\n  };\n});"
+        "jsCode": "// Parses Gemini's structured output into one item per concept and sanitizes every field\n// to the limits the backend validates. Each item's `query` drives the stock media searches.\nconst { job } = $('Prepare job').first().json;\nconst response = $input.first().json;\n\nconst candidate = response.candidates?.[0];\nconst text = (candidate?.content?.parts ?? []).map((p) => p.text ?? '').join('');\nif (!text) throw new Error(`Gemini returned no content (finishReason: ${candidate?.finishReason ?? 'unknown'}).`);\n\nlet parsed;\ntry {\n  parsed = JSON.parse(text);\n} catch {\n  throw new Error('Gemini returned text that is not valid JSON.');\n}\n\nconst CONCEPTS = ['Adventure', 'Luxury', 'Value'];\nconst clean = (value) => String(value ?? '').trim();\nconst cleanList = (values, max) => (Array.isArray(values) ? values : []).map(clean).filter(Boolean).slice(0, max);\n\nconst seen = new Set();\nconst concepts = [];\nfor (const c of parsed.concepts ?? []) {\n  if (!CONCEPTS.includes(c.concept) || seen.has(c.concept)) continue;\n  seen.add(c.concept);\n  concepts.push(c);\n}\nif (concepts.length === 0) throw new Error('Gemini returned no usable concepts.');\n\n// Agency default hashtags (Settings → Preferences) come first, then the AI's, de-duplicated.\nconst defaultHashtags = job.preferences?.defaultHashtags ?? [];\nconst defaultCallToAction = job.preferences?.defaultCallToAction || 'Book now';\nconst normalizeTag = (h) => h.replace(/^#+/, '').replace(/\\s+/g, '');\nconst mergeHashtags = (aiTags) => {\n  const seen = new Set();\n  return [...defaultHashtags, ...aiTags].map(normalizeTag).filter((tag) => {\n    const key = tag.toLowerCase();\n    if (!tag || seen.has(key)) return false;\n    seen.add(key);\n    return true;\n  }).slice(0, 30);\n};\n\nconst clip = (value, max) => clean(value).slice(0, max);\n\n// Carousel: cover first, offer last, highlights between; tolerate the model getting kinds wrong.\nfunction cleanSlides(slides) {\n  const list = (Array.isArray(slides) ? slides : [])\n    .map((s) => ({ kind: s?.kind, title: clip(s?.title, 60), text: clip(s?.text, 140) }))\n    .filter((s) => s.title)\n    .slice(0, 5);\n  return list.map((s, i) => ({ ...s, kind: i === 0 ? 'cover' : i === list.length - 1 && list.length > 1 ? 'offer' : 'highlight' }));\n}\n\n// Itinerary stops the footage follows, in travel order (shared by the three concepts). A model that\n// leaves them out falls back to the first concept's keywords, each anchored to the destination.\nconst scenes = (Array.isArray(parsed.scenes) ? parsed.scenes : [])\n  .map((s) => ({\n    place: clip(s?.place, 80),\n    query: clip(s?.query, 100),\n    broadQuery: clip(s?.broadQuery, 100),\n    description: clip(s?.description, 200),\n  }))\n  .filter((s) => s.query || s.broadQuery)\n  .slice(0, 6);\nif (scenes.length === 0) {\n  for (const keyword of cleanList(concepts[0].searchKeywords, 5)) {\n    scenes.push({ place: keyword, query: `${keyword} ${job.destination}`.slice(0, 100), broadQuery: keyword.slice(0, 100), description: keyword });\n  }\n}\n\nreturn concepts.map((c) => {\n  const searchKeywords = cleanList(c.searchKeywords, 5);\n  return {\n    json: {\n      concept: c.concept,\n      hook: clean(c.hook).slice(0, 300),\n      caption: clean(c.caption).slice(0, 2200),\n      hashtags: mergeHashtags(cleanList(c.hashtags, 30)),\n      searchKeywords,\n      onScreenText: cleanList(c.onScreenText, 5).map((line) => line.slice(0, 60)),\n      callToAction: clean(c.callToAction).slice(0, 40) || defaultCallToAction,\n      musicMood: clean(c.musicMood) || 'upbeat',\n      aiScore: Math.min(100, Math.max(0, Number(c.aiScore) || 0)),\n      aiRationale: clean(c.aiRationale).slice(0, 2000),\n      query: (searchKeywords[0] || job.destination).slice(0, 100),\n      scenes,\n      // Still formats (absent when not requested).\n      imageHeadline: clip(c.imageHeadline, 70) || null,\n      bullets: cleanList(c.bullets, 3).map((b) => b.slice(0, 40)),\n      slides: cleanSlides(c.slides),\n      storyHeadline: clip(c.storyHeadline, 50) || null,\n      storyCallToAction: clip(c.storyCallToAction, 25) || null,\n    },\n  };\n});"
       },
       "onError": "continueErrorOutput"
     },
@@ -459,68 +459,22 @@
       "onError": "continueRegularOutput"
     },
     {
-      "id": "ec2223cf-ec23-724b-8c32-3536e02ade03",
-      "name": "Back to concepts",
+      "id": "e8fb242e-6976-3c4d-5390-b3fe29fae138",
+      "name": "Stock queries",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [
-        2640,
-        -120
-      ],
-      "parameters": {
-        "jsCode": "// After the AI clip branch: continue the main flow with one item per concept again, so the\n// stock searches (and the index-aligned assembly) see exactly the items they expect.\nreturn $('Split concepts').all().map((item, i) => ({ json: item.json, pairedItem: { item: 0 } }));"
-      },
-      "executeOnce": true
-    },
-    {
-      "id": "86a803eb-11b1-85de-797a-1fe9c952a7d4",
-      "name": "Pexels videos",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
       "position": [
         1540,
         220
       ],
       "parameters": {
-        "url": "https://api.pexels.com/videos/search",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "sendQuery": true,
-        "queryParameters": {
-          "parameters": [
-            {
-              "name": "query",
-              "value": "={{ $json.query }}"
-            },
-            {
-              "name": "orientation",
-              "value": "portrait"
-            },
-            {
-              "name": "size",
-              "value": "medium"
-            },
-            {
-              "name": "per_page",
-              "value": "6"
-            }
-          ]
-        },
-        "options": {
-          "timeout": 30000
-        }
+        "jsCode": "// One stock search per itinerary stop and kind: the exact place first, then a broad visual search\n// for when the place itself has no stock footage. The Pixabay video and photo nodes run once per item.\nconst scenes = $('Split concepts').first().json.scenes ?? [];\n\nconst items = [];\nscenes.forEach((scene, sceneIndex) => {\n  const seen = new Set();\n  for (const [kind, query] of [['specific', scene.query], ['broad', scene.broadQuery]]) {\n    const q = String(query ?? '').trim().slice(0, 100);\n    if (!q || seen.has(q.toLowerCase())) continue;\n    seen.add(q.toLowerCase());\n    items.push({ json: { sceneIndex, kind, query: q } });\n  }\n});\n\nif (items.length === 0) items.push({ json: { sceneIndex: 0, kind: 'broad', query: String($('Prepare job').first().json.job.destination).slice(0, 100) } });\nreturn items;"
       },
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "tvlCredPexels001",
-          "name": "Pexels API key"
-        }
-      },
-      "onError": "continueRegularOutput"
+      "executeOnce": true
     },
     {
-      "id": "8af9fd41-4658-2745-5e8c-04f2454ae663",
-      "name": "Pixabay photos",
+      "id": "959b173a-9ca8-308e-eae8-af8eb5a247fc",
+      "name": "Pixabay videos",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -528,7 +482,7 @@
         220
       ],
       "parameters": {
-        "url": "https://pixabay.com/api/",
+        "url": "https://pixabay.com/api/videos/",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpQueryAuth",
         "sendQuery": true,
@@ -536,19 +490,11 @@
           "parameters": [
             {
               "name": "q",
-              "value": "={{ $('Split concepts').all()[$itemIndex].json.query }}"
+              "value": "={{ $json.query }}"
             },
             {
-              "name": "image_type",
-              "value": "photo"
-            },
-            {
-              "name": "orientation",
-              "value": "vertical"
-            },
-            {
-              "name": "min_height",
-              "value": "1280"
+              "name": "video_type",
+              "value": "film"
             },
             {
               "name": "safesearch",
@@ -556,7 +502,7 @@
             },
             {
               "name": "per_page",
-              "value": "6"
+              "value": "={{ Math.max(3, $('Prepare job').first().json.config.stockPerQuery) }}"
             }
           ]
         },
@@ -573,61 +519,77 @@
       "onError": "continueRegularOutput"
     },
     {
-      "id": "e1e838f1-7d99-8eb8-d68a-e1326db65c2c",
-      "name": "Library media?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
+      "id": "8af9fd41-4658-2745-5e8c-04f2454ae663",
+      "name": "Pixabay photos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1980,
         220
       ],
       "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "loose",
-            "version": 2
-          },
-          "conditions": [
+        "url": "https://pixabay.com/api/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
             {
-              "id": "9efe7d6a-782a-7885-de55-411fee3af5fc",
-              "leftValue": "={{ ($('Prepare job').first().json.job.sourcing?.mode ?? 'StockOnly') !== 'StockOnly' && ($('Prepare job').first().json.job.sourcing?.assets?.length ?? 0) > 0 }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
+              "name": "q",
+              "value": "={{ $('Stock queries').all()[$itemIndex].json.query }}"
+            },
+            {
+              "name": "image_type",
+              "value": "photo"
+            },
+            {
+              "name": "min_width",
+              "value": "1080"
+            },
+            {
+              "name": "safesearch",
+              "value": "true"
+            },
+            {
+              "name": "per_page",
+              "value": "={{ Math.max(3, $('Prepare job').first().json.config.stockPerQuery) }}"
             }
-          ],
-          "combinator": "and"
+          ]
         },
-        "options": {}
-      }
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "tvlCredPixabay01",
+          "name": "Pixabay API key"
+        }
+      },
+      "onError": "continueRegularOutput"
     },
     {
-      "id": "5949bfd4-5c43-6129-7077-69ba8db04a00",
-      "name": "Scene queries",
+      "id": "68e38d58-8160-77b6-0c28-8ee0958abe3c",
+      "name": "Rank requests",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
         2200,
-        120
+        220
       ],
       "parameters": {
-        "jsCode": "// One embedding query per concept (its stock keywords + destination), batched into a single\n// Gemini request. Only runs when the campaign may use the agency's own media library.\nconst { job, config } = $('Prepare job').first().json;\nconst concepts = $('Split concepts').all().map((i) => i.json);\n\nconst requests = concepts.map((c) => ({\n  model: `models/${config.embeddingModel}`,\n  content: { parts: [{ text: [job.destination, ...(c.searchKeywords ?? []), c.hook].filter(Boolean).join(', ') }] },\n  taskType: 'RETRIEVAL_QUERY',\n  outputDimensionality: config.embeddingDimensions,\n}));\n\nreturn [{ json: { embedRequest: { requests } } }];"
+        "jsCode": "// Collects the stock results of every stop (Pixabay videos and photos, index-aligned with the\n// searches), then asks for embeddings of each stop and each result so footage can be ranked by how\n// well it matches that stop — and off-topic results (\"cones\" → ice cream) dropped.\n// Output: one item per embedding batch (≤ 100 texts); the candidate list rides on every item.\nconst { job, config } = $('Prepare job').first().json;\nconst scenes = $('Split concepts').first().json.scenes ?? [];\nconst queries = $('Stock queries').all().map((i) => i.json);\nconst videos = $('Pixabay videos').all().map((i) => i.json);\nconst photos = $('Pixabay photos').all().map((i) => i.json);\n\n/** Pixabay video renditions: the portrait one if any, else the sharpest ≤ 1920 wide (cropped to 9:16 later). */\nfunction pickRendition(hit) {\n  const options = ['large', 'medium', 'small'].map((k) => hit.videos?.[k]).filter((v) => v?.url && v.width && v.height);\n  return options.find((v) => v.height > v.width) ?? options.find((v) => v.width <= 1920) ?? options[0];\n}\n\nconst candidates = [];\nconst seen = new Map(); // `${scene}:${id}` → candidate (the specific search wins over the broad one)\nqueries.forEach((q, k) => {\n  const add = (c) => {\n    const key = `${q.sceneIndex}:${c.id}`;\n    const existing = seen.get(key);\n    if (existing) { existing.specific ||= q.kind === 'specific'; return; }\n    const candidate = { ...c, sceneIndex: q.sceneIndex, specific: q.kind === 'specific' };\n    seen.set(key, candidate);\n    candidates.push(candidate);\n  };\n  for (const hit of (videos[k]?.hits ?? []).slice(0, config.stockPerQuery)) {\n    const r = pickRendition(hit);\n    if (!r || (r.height <= r.width && r.width < 1280)) continue; // too small to crop to a sharp 9:16\n    add({ id: `v${hit.id}`, type: 'video', url: r.url, width: r.width, height: r.height, durationSeconds: hit.duration, text: hit.tags ?? '', credit: `${hit.user ?? 'Unknown'} / Pixabay`, sourceUrl: hit.pageURL });\n  }\n  for (const hit of (photos[k]?.hits ?? []).slice(0, config.stockPerQuery)) {\n    if (!hit.largeImageURL) continue;\n    add({ id: `p${hit.id}`, type: 'image', url: hit.largeImageURL, width: hit.imageWidth, height: hit.imageHeight, text: hit.tags ?? '', credit: `${hit.user ?? 'Unknown'} / Pixabay`, sourceUrl: hit.pageURL });\n  }\n});\n\n// What each stop should look like, and what each result shows (Pixabay tags).\nconst sceneText = (s) => [s.place, s.description, s.broadQuery, job.destination].filter(Boolean).join('. ');\nconst texts = [\n  ...scenes.map((s) => ({ text: sceneText(s), taskType: 'RETRIEVAL_QUERY' })),\n  ...candidates.map((c) => ({ text: c.text || c.credit, taskType: 'RETRIEVAL_DOCUMENT' })),\n];\nconst requests = texts.map((t) => ({\n  model: `models/${config.embeddingModel}`,\n  content: { parts: [{ text: t.text.slice(0, 500) }] },\n  taskType: t.taskType,\n  outputDimensionality: config.embeddingDimensions,\n}));\n\nconst batches = [];\nfor (let i = 0; i < requests.length; i += 100) batches.push(requests.slice(i, i + 100));\nif (batches.length === 0) batches.push([{ model: `models/${config.embeddingModel}`, content: { parts: [{ text: job.destination }] }, taskType: 'RETRIEVAL_QUERY', outputDimensionality: config.embeddingDimensions }]);\n\nconst searchErrors = [...videos, ...photos].map((r) => r?.error).filter(Boolean).map((e) => (typeof e === 'string' ? e : e.message ?? 'search failed'));\n\nreturn batches.map((batch, index) => ({\n  json: { embedRequest: { requests: batch }, batchIndex: index, candidates, sceneCount: scenes.length, searchErrors: searchErrors.slice(0, 5) },\n}));"
       },
       "executeOnce": true
     },
     {
-      "id": "e61d17f5-2b33-6a8a-7f95-a451d0d32b36",
-      "name": "Gemini: embed scenes",
+      "id": "b7ea7311-fc8d-327b-301e-a100b94485b5",
+      "name": "Gemini: embed stock",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
         2420,
-        120
+        220
       ],
       "parameters": {
         "method": "POST",
@@ -662,7 +624,7 @@
         220
       ],
       "parameters": {
-        "jsCode": "// Picks media per concept and builds the Remotion render request.\n// The three inputs are index-aligned: each HTTP node emits exactly one item per concept\n// (failed searches emit an `error` item in place because they use \"continue on fail\").\n// Sourcing modes: StockOnly (Pexels/Pixabay), UserOnly (the agency's library), HybridBlend\n// (best-matching library media first, stock fills the remaining scenes).\nconst { job, config } = $('Prepare job').first().json;\nconst concepts = $('Split concepts').all().map((i) => i.json);\nconst pexels = $('Pexels videos').all().map((i) => i.json);\nconst pixabay = $('Pixabay photos').all().map((i) => i.json);\n\nconst MAX_CLIPS = 3;\nconst MAX_PHOTOS = 3;\nconst MAX_SCENES = 6;\n\nconst sourcing = job.sourcing ?? { mode: 'StockOnly', assets: [] };\n// For AiGenerated, these are the campaign's AI clips from earlier rounds (reused on reruns).\nconst library = sourcing.mode === 'StockOnly' ? [] : sourcing.assets ?? [];\n\n// AI clips made and stored in this round (AiGenerated only), index-aligned with their prompts.\nlet freshClips = [];\nif (sourcing.mode === 'AiGenerated') {\n  try {\n    const results = $('AI clip results').all().map((i) => i.json);\n    const stored = $('Store clip').all().map((i) => i.json);\n    freshClips = results\n      .map((r, k) => ({ ...r, stored: stored[k] }))\n      .filter((c) => c.made && c.stored?.url);\n  } catch {\n    // Branch didn't run (reusing earlier clips).\n  }\n}\n\n// Scene query embeddings (one per concept), when the embed step ran and succeeded.\nlet queryVectors = [];\ntry {\n  queryVectors = ($('Gemini: embed scenes').first().json.embeddings ?? []).map((e) => e.values);\n} catch {\n  // Not executed (stock only) — tag matching alone.\n}\n\nconst words = (text) =>\n  new Set(\n    String(text ?? '')\n      .toLowerCase()\n      .split(/[^\\p{L}\\p{N}]+/u)\n      .filter((w) => w.length > 2),\n  );\n\nfunction cosine(a, b) {\n  if (!a || !b || a.length !== b.length) return null;\n  let dot = 0, na = 0, nb = 0;\n  for (let i = 0; i < a.length; i++) {\n    dot += a[i] * b[i];\n    na += a[i] * a[i];\n    nb += b[i] * b[i];\n  }\n  return na && nb ? dot / Math.sqrt(na * nb) : null;\n}\n\n/** 0..1 relevance of a library asset to a concept: semantic similarity blended with tag overlap. */\nfunction relevance(asset, concept, index) {\n  const query = words([job.destination, ...(concept.searchKeywords ?? [])].join(' '));\n  const doc = words([asset.title, ...(asset.tags ?? []), asset.description].join(' '));\n  let hits = 0;\n  for (const w of query) if (doc.has(w)) hits++;\n  const overlap = query.size ? Math.min(1, hits / Math.min(4, query.size)) : 0;\n  const sim = cosine(queryVectors[index], asset.embedding);\n  // Gemini similarities for related travel footage sit around 0.55–0.8; stretch that to 0..1.\n  return sim === null ? overlap : 0.65 * Math.max(0, Math.min(1, (sim - 0.45) / 0.35)) + 0.35 * overlap;\n}\n\n/** Library media for one concept, best first; rotated by concept so drafts don't all open on the same shot. */\nfunction libraryMedia(concept, index) {\n  return library\n    .map((asset, order) => ({ asset, score: relevance(asset, concept, index), order }))\n    .sort((a, b) => b.score - a.score || ((a.order + index) % library.length) - ((b.order + index) % library.length))\n    .map(({ asset, score }) => ({\n      score,\n      media: {\n        type: asset.type,\n        url: asset.url,\n        width: asset.width ?? undefined,\n        height: asset.height ?? undefined,\n        durationSeconds: asset.durationSeconds ?? undefined,\n        credit: job.brandKit?.agencyName ?? '',\n      },\n    }));\n}\n\nconst errorText = (response) => {\n  const e = response?.error;\n  if (!e) return null;\n  return typeof e === 'string' ? e : (e.message ?? JSON.stringify(e));\n};\n\nfunction pexelsClips(response) {\n  return (response?.videos ?? [])\n    .map((video) => {\n      const file = (video.video_files ?? [])\n        .filter((f) => f.link && f.file_type === 'video/mp4' && f.height > f.width && f.width <= 1080)\n        .sort((a, b) => b.width - a.width)[0];\n      return file && {\n        type: 'video',\n        url: file.link,\n        width: file.width,\n        height: file.height,\n        durationSeconds: video.duration,\n        credit: `${video.user?.name ?? 'Unknown'} / Pexels`,\n        sourceUrl: video.url,\n      };\n    })\n    .filter(Boolean)\n    .slice(0, MAX_CLIPS);\n}\n\nfunction pixabayPhotos(response) {\n  return (response?.hits ?? [])\n    .filter((h) => h.imageHeight > h.imageWidth)\n    .map((h) => ({\n      type: 'image',\n      url: h.largeImageURL || h.webformatURL,\n      width: h.imageWidth,\n      height: h.imageHeight,\n      credit: `${h.user ?? 'Unknown'} / Pixabay`,\n      sourceUrl: h.pageURL,\n    }))\n    .slice(0, MAX_PHOTOS);\n}\n\n// Alternate clips and photos so the edit doesn't front-load one media type.\nfunction interleave(a, b) {\n  const out = [];\n  for (let i = 0; i < Math.max(a.length, b.length); i++) {\n    if (a[i]) out.push(a[i]);\n    if (b[i]) out.push(b[i]);\n  }\n  return out;\n}\n\n// Reel soundtrack. \"Track\": the agency's chosen track. \"Auto\": the agency's track for the idea's\n// mood (stable per campaign), else the renderer's built-in track for that mood, else any agency\n// track. \"None\": silent.\nconst music = job.music ?? { mode: 'Auto', tracks: [] };\nconst stablePick = (list) => list[[...job.campaignId].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % list.length];\nfunction musicFor(concept) {\n  const tracks = music.tracks ?? [];\n  if (music.mode === 'None') return { noMusic: true };\n  if (music.mode === 'Track' && tracks.length) return { musicUrl: tracks[0].url };\n  const matching = tracks.filter((t) => t.mood === concept.musicMood);\n  if (matching.length) return { musicUrl: stablePick(matching).url };\n  return tracks.length ? { fallbackMusicUrl: stablePick(tracks).url } : {};\n}\n\n// The agency's Reel sample sets the pace: fast = more, shorter scenes; slow = fewer, longer ones.\nconst reelSample = (job.samples ?? []).find((s) => s.format === 'Reel');\nconst reelPace = reelSample?.pace === 'fast' ? { scenes: MAX_SCENES, seconds: 15 }\n  : reelSample?.pace === 'slow' ? { scenes: 4, seconds: 24 }\n  : { scenes: MAX_SCENES, seconds: config.targetVideoSeconds };\n\nconst renderJobs = [];\nconst problems = [];\n\nconcepts.forEach((concept, i) => {\n  const stock = () => interleave(pexelsClips(pexels[i]), pixabayPhotos(pixabay[i]));\n  let media;\n  if (sourcing.mode === 'UserOnly') {\n    media = libraryMedia(concept, i).slice(0, MAX_SCENES).map((m) => m.media);\n  } else if (sourcing.mode === 'AiGenerated') {\n    // This round's AI clips open the video (earlier rounds' clips fill in), stock covers the rest\n    // and replaces any clip that couldn't be made.\n    const fresh = freshClips\n      .filter((c) => c.concept === concept.concept)\n      .map((c) => ({\n        type: 'video',\n        url: c.stored.url,\n        width: c.stored.width,\n        height: c.stored.height,\n        durationSeconds: c.stored.durationSeconds ?? undefined,\n        credit: 'AI-generated',\n      }));\n    const reused = libraryMedia(concept, i).map((m) => ({ ...m.media, credit: 'AI-generated' }));\n    media = [...[...fresh, ...reused].slice(0, 2), ...stock()].slice(0, MAX_SCENES);\n  } else if (sourcing.mode === 'HybridBlend' && library.length > 0) {\n    // Relevant library shots (at least the top two), then stock for the rest; a library shot opens the video.\n    const ranked = libraryMedia(concept, i);\n    const own = ranked.filter((m, k) => k < 2 || m.score >= 0.35).slice(0, 4).map((m) => m.media);\n    media = [...own, ...stock()].slice(0, MAX_SCENES);\n  } else {\n    media = stock();\n  }\n\n  if (media.length === 0) {\n    const upstream = [errorText(pexels[i]), errorText(pixabay[i])].filter(Boolean).join('; ');\n    const reason = sourcing.mode === 'UserOnly' ? ': no ready media in the library' : upstream ? `: ${upstream}` : ': no portrait results';\n    problems.push(`${concept.concept} (\"${concept.query}\")${reason}`);\n    return;\n  }\n\n  renderJobs.push({\n    json: { concept, format: 'Reel', renderRequest: request('Reel', 'TourPromo', concept.concept, {\n      hook: concept.hook,\n      captions: concept.onScreenText,\n      callToAction: concept.callToAction,\n      musicMood: concept.musicMood,\n      ...musicFor(concept),\n      targetDurationSeconds: reelPace.seconds,\n      media: media.slice(0, reelPace.scenes),\n    }) },\n  });\n});\n\n// The Reel jobs above are built for every concept; keep them only if Reels were requested, and\n// add one still job per requested image format. Stills keep the relevance order (a clip shows a frame).\nconst formats = job.formats?.length ? job.formats : ['Reel'];\nconst stillMedia = (media) => media;\n\n// A carousel needs at least two cards; build them from the reel copy if Gemini returned too few.\nconst carouselSlides = (c) =>\n  c.slides?.length >= 2\n    ? c.slides\n    : [\n        { kind: 'cover', title: c.imageHeadline || c.hook },\n        ...(c.onScreenText ?? []).slice(0, 3).map((t) => ({ kind: 'highlight', title: t })),\n        { kind: 'offer', title: job.itinerary.title, text: c.callToAction },\n      ];\n\nfunction request(format, composition, conceptName, props) {\n  return {\n    agencyId: job.agencyId,\n    campaignId: job.campaignId,\n    generationRound: job.generationRound,\n    concept: conceptName,\n    format,\n    composition,\n    props: {\n      brandKit: job.brandKit,\n      destination: job.destination,\n      title: job.itinerary.title,\n      durationDays: job.itinerary.durationDays,\n      priceFrom: job.itinerary.priceFrom,\n      currency: job.itinerary.currency,\n      priceBasis: job.itinerary.priceBasis === 'Total' ? 'Total' : 'PerPerson',\n      ...props,\n    },\n  };\n}\n\nconst allJobs = [];\nfor (const reel of renderJobs) {\n  const { concept } = reel.json;\n  const media = reel.json.renderRequest.props.media;\n  if (formats.includes('Reel')) allJobs.push(reel);\n\n  const still = (format, composition, extra) => ({\n    json: {\n      concept,\n      format,\n      renderRequest: request(format, composition, concept.concept, { callToAction: concept.callToAction, media: stillMedia(media), ...extra }),\n    },\n  });\n  if (formats.includes('ImagePost'))\n    allJobs.push(still('ImagePost', 'TourImagePost', { headline: concept.imageHeadline || concept.hook, bullets: concept.bullets }));\n  if (formats.includes('Carousel'))\n    allJobs.push(still('Carousel', 'TourCarouselSlide', { headline: concept.imageHeadline || concept.hook, slides: carouselSlides(concept) }));\n  if (formats.includes('Story'))\n    allJobs.push(still('Story', 'TourStory', { headline: concept.storyHeadline || concept.imageHeadline || concept.hook, callToAction: concept.storyCallToAction || concept.callToAction }));\n}\n// Quick formats first: an image renders in seconds, a Reel takes much longer. Each post is shown\n// in the studio as soon as it renders, so the user has something to review almost right away.\nconst RENDER_ORDER = ['ImagePost', 'Story', 'Carousel', 'Reel'];\nallJobs.sort((a, b) => RENDER_ORDER.indexOf(a.json.format) - RENDER_ORDER.indexOf(b.json.format)); // stable: concept order kept\nrenderJobs.length = 0;\nrenderJobs.push(...allJobs);\n\nif (renderJobs.length === 0) {\n  throw new Error(`No ${sourcing.mode === 'UserOnly' ? 'library' : 'stock'} media for any concept. ${problems.join(' | ')}`);\n}\n\nreturn renderJobs;"
+        "jsCode": "// Picks the footage for every post and builds the Remotion render requests.\n//\n// Footage follows the itinerary: the AI named the trip's stops in travel order (\"scenes\"), each stop\n// was searched on Pixabay (videos + photos, exact place and a broad visual fallback), and every\n// result and library item is scored by meaning against the stop (embeddings). Off-topic results are\n// dropped. Each Reel then plays the stops in order, built from what the campaign asked for:\n//   Videos (default) — the best clip per stop; a stop without a fitting clip uses its best photo.\n//   BestMatch        — whichever clip or photo matches the stop best.\n//   Photos           — photos only.\n// Sourcing: StockOnly (Pixabay), UserOnly (the agency's library only), HybridBlend (a relevant\n// library item wins its stop, stock fills the rest), AiGenerated (this round's AI clips open the\n// Reel, the stops follow).\nconst { job, config } = $('Prepare job').first().json;\nconst concepts = $('Split concepts').all().map((i) => i.json);\nconst scenes = concepts[0]?.scenes ?? [];\n\nconst MAX_SCENES = 6;\nconst reelStyle = ['Videos', 'BestMatch', 'Photos'].includes(job.reelStyle) ? job.reelStyle : 'Videos';\nconst sourcing = job.sourcing ?? { mode: 'StockOnly', assets: [] };\n// For AiGenerated, these are the campaign's AI clips from earlier rounds (reused on reruns).\nconst library = sourcing.mode === 'StockOnly' ? [] : sourcing.assets ?? [];\n\n// ── Inputs from earlier steps ────────────────────────────────────────────────\n\n// Stock candidates (one list on every batch item) and the embeddings, batch after batch: first the\n// stops' vectors, then one per candidate.\nlet candidates = [];\nlet searchErrors = [];\nlet vectors = [];\ntry {\n  const meta = $('Rank requests').first().json;\n  candidates = meta.candidates ?? [];\n  searchErrors = meta.searchErrors ?? [];\n  for (const batch of $('Gemini: embed stock').all()) vectors.push(...(batch.json.embeddings ?? []).map((e) => e.values));\n} catch {\n  // Not executed: no stock step (shouldn't happen) — library only.\n}\nconst haveVectors = vectors.length === scenes.length + candidates.length && vectors.length > 0;\nconst sceneVectors = haveVectors ? vectors.slice(0, scenes.length) : [];\ncandidates.forEach((c, k) => { c.vector = haveVectors ? vectors[scenes.length + k] : null; });\n\n// AI clips made and stored in this round (AiGenerated only), index-aligned with their prompts.\nlet freshClips = [];\nif (sourcing.mode === 'AiGenerated') {\n  try {\n    const results = $('AI clip results').all().map((i) => i.json);\n    const stored = $('Store clip').all().map((i) => i.json);\n    freshClips = results.map((r, k) => ({ ...r, stored: stored[k] })).filter((c) => c.made && c.stored?.url);\n  } catch {\n    // Branch didn't run (reusing earlier clips).\n  }\n}\n\n// ── Scoring ──────────────────────────────────────────────────────────────────\n\nconst words = (text) => new Set(String(text ?? '').toLowerCase().split(/[^\\p{L}\\p{N}]+/u).filter((w) => w.length > 2));\n\nfunction cosine(a, b) {\n  if (!a || !b || a.length !== b.length) return null;\n  let dot = 0, na = 0, nb = 0;\n  for (let i = 0; i < a.length; i++) {\n    dot += a[i] * b[i];\n    na += a[i] * a[i];\n    nb += b[i] * b[i];\n  }\n  return na && nb ? dot / Math.sqrt(na * nb) : null;\n}\n\n/**\n * Word match, the fallback when embeddings failed. Strict on purpose (exact words, no stemming): the\n * whole place name must appear, or at least two of the broad search's words. \"Passu Cones\" must not\n * match \"waffle cone\".\n */\nfunction wordMatch(scene, text) {\n  const have = words(text);\n  const place = [...words(scene.place)];\n  if (place.length > 0 && place.every((w) => have.has(w))) return 0.7;\n  const broad = [...words(scene.broadQuery)];\n  const hits = broad.filter((w) => have.has(w)).length;\n  return broad.length && hits >= Math.min(2, broad.length) ? 0.4 + 0.1 * hits : null;\n}\n\n/** 0..1 score of a stock result for its stop; null = off-topic (dropped). */\nfunction stockScore(c, sceneIndex, relax) {\n  const sim = cosine(sceneVectors[sceneIndex], c.vector);\n  if (sim !== null) return sim < config.minStockSimilarity - relax ? null : sim + (c.specific ? 0.03 : 0);\n  const w = wordMatch(scenes[sceneIndex], c.text);\n  return w === null ? null : w + (c.specific ? 0.03 : 0);\n}\n\n/** 0..1 score of a library item for a stop: meaning + its name, folder, file name and tags. */\nfunction libraryScore(asset, sceneIndex) {\n  const scene = scenes[sceneIndex];\n  const named = [asset.title, asset.folderName, asset.fileName, ...(asset.tags ?? [])].join(' ');\n  const nameBonus = wordMatch(scene, named) === null ? 0 : 0.12; // its name/folder says it's this stop\n  const sim = cosine(sceneVectors[sceneIndex], asset.embedding);\n  if (sim !== null) return sim + nameBonus;\n  return (wordMatch(scene, `${named} ${asset.description ?? ''}`) ?? 0) * 0.5 + nameBonus;\n}\n\nconst toMedia = (m, credit) => ({\n  type: m.type,\n  url: m.url,\n  width: m.width ?? undefined,\n  height: m.height ?? undefined,\n  durationSeconds: m.durationSeconds ?? undefined,\n  credit: credit ?? m.credit ?? '',\n});\nconst libraryMedia = (asset) => toMedia(asset, sourcing.mode === 'AiGenerated' ? 'AI-generated' : job.brandKit?.agencyName ?? '');\n\n/** Per stop: the agency's library items (best first) and the stock results that really match it. */\nfunction rankStops(relax) {\n  return scenes.map((scene, s) => {\n    const stock = sourcing.mode === 'UserOnly' ? [] : candidates\n      .filter((c) => c.sceneIndex === s)\n      .map((c) => ({ media: toMedia(c), score: stockScore(c, s, relax), own: false }))\n      .filter((x) => x.score !== null)\n      .sort((a, b) => b.score - a.score);\n    const bestStock = stock[0]?.score ?? -1;\n    const own = library\n      .map((asset) => ({ media: libraryMedia(asset), score: libraryScore(asset, s), own: true }))\n      // My media: every item may fill a stop (ordered by fit). Blend: an item claims a stop when it's\n      // relevant and fits about as well as the best stock result — or always when the agency chose\n      // the items (a folder or picks): generic valley shots shouldn't beat a real photo of the place.\n      .filter((x) => sourcing.mode === 'UserOnly'\n        || (x.score >= config.minLibrarySimilarity - relax\n            && (sourcing.chosen || x.score >= bestStock - config.ownScoreMargin)))\n      .sort((a, b) => b.score - a.score);\n    return { scene, own, stock };\n  });\n}\n\nlet stops = rankStops(0);\n// Thin results (rare place, strict match): loosen the bar once rather than leave the post empty.\nconst covered = (list) => list.filter((st) => st.own.length + st.stock.length > 0).length;\nif (covered(stops) < Math.min(2, scenes.length)) stops = rankStops(0.06);\n\n// ── Choosing per post ────────────────────────────────────────────────────────\n\n/** Candidates for one stop, in the order this campaign prefers them (own media first in Blend). */\nfunction pool(stop) {\n  return sourcing.mode === 'HybridBlend' ? [...stop.own, ...stop.stock] : [...stop.own, ...stop.stock].sort((a, b) => b.score - a.score);\n}\n\n/**\n * One stop's media for idea i (the i-th best, so the three drafts differ), by Reel style.\n * `used` avoids showing the same shot twice in one post.\n */\nfunction pickFor(stop, i, style, used) {\n  const all = pool(stop).filter((x) => !used.has(x.media.url));\n  const vids = all.filter((x) => x.media.type === 'video');\n  const pics = all.filter((x) => x.media.type === 'image');\n  const nth = (list) => (list.length ? list[i % list.length] : null);\n  // Video clips: a clip must fit the stop nearly as well as its best photo — a real photo of the\n  // place beats a generic clip of somewhere else.\n  const bestPhoto = Math.max(-1, ...pics.map((x) => x.score));\n  const fittingVids = vids.filter((x) => x.own || x.score >= bestPhoto - config.videoScoreMargin);\n  const choice = style === 'Videos' ? nth(fittingVids) ?? nth(pics)\n    : style === 'Photos' ? nth(pics)\n      : style === 'Stills' ? nth(pics) ?? nth(vids) // image posts: a photo, else a frame of a clip\n        : nth(all);\n  if (choice) used.add(choice.media.url);\n  return choice?.media ?? null;\n}\n\nconst errorNote = searchErrors.length ? ` (stock search: ${searchErrors[0]})` : '';\n\n// Reel soundtrack. \"Track\": the agency's chosen track. \"Auto\": the agency's track for the idea's\n// mood (stable per campaign), else the renderer's built-in track for that mood, else any agency\n// track. \"None\": silent.\nconst music = job.music ?? { mode: 'Auto', tracks: [] };\nconst stablePick = (list) => list[[...job.campaignId].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % list.length];\nfunction musicFor(concept) {\n  const tracks = music.tracks ?? [];\n  if (music.mode === 'None') return { noMusic: true };\n  if (music.mode === 'Track' && tracks.length) return { musicUrl: tracks[0].url };\n  const matching = tracks.filter((t) => t.mood === concept.musicMood);\n  if (matching.length) return { musicUrl: stablePick(matching).url };\n  return tracks.length ? { fallbackMusicUrl: stablePick(tracks).url } : {};\n}\n\n// The agency's Reel sample sets the pace: fast = more, shorter scenes; slow = fewer, longer ones.\nconst reelSample = (job.samples ?? []).find((s) => s.format === 'Reel');\nconst reelPace = reelSample?.pace === 'fast' ? { scenes: MAX_SCENES, seconds: 15 }\n  : reelSample?.pace === 'slow' ? { scenes: 4, seconds: 24 }\n  : { scenes: MAX_SCENES, seconds: config.targetVideoSeconds };\n\nconst formats = job.formats?.length ? job.formats : ['Reel'];\n\n// A carousel needs at least two cards; build them from the reel copy if Gemini returned too few.\nconst carouselSlides = (c) =>\n  c.slides?.length >= 2\n    ? c.slides\n    : [\n        { kind: 'cover', title: c.imageHeadline || c.hook },\n        ...(c.onScreenText ?? []).slice(0, 3).map((t) => ({ kind: 'highlight', title: t })),\n        { kind: 'offer', title: job.itinerary.title, text: c.callToAction },\n      ];\n\nfunction request(format, composition, conceptName, props) {\n  return {\n    agencyId: job.agencyId,\n    campaignId: job.campaignId,\n    generationRound: job.generationRound,\n    concept: conceptName,\n    format,\n    composition,\n    props: {\n      brandKit: job.brandKit,\n      destination: job.destination,\n      title: job.itinerary.title,\n      durationDays: job.itinerary.durationDays,\n      priceFrom: job.itinerary.priceFrom,\n      currency: job.itinerary.currency,\n      priceBasis: job.itinerary.priceBasis === 'Total' ? 'Total' : 'PerPerson',\n      ...props,\n    },\n  };\n}\n\nconst jobs = [];\nconst problems = [];\n\nconcepts.forEach((concept, i) => {\n  // Reel: the stops in travel order; this round's AI clips (paid) open it.\n  const reelUsed = new Set();\n  const opening = sourcing.mode === 'AiGenerated'\n    ? freshClips\n      .filter((c) => c.concept === concept.concept)\n      .map((c) => toMedia({ type: 'video', url: c.stored.url, width: c.stored.width, height: c.stored.height, durationSeconds: c.stored.durationSeconds }, 'AI-generated'))\n      .slice(0, 2)\n    : [];\n  opening.forEach((m) => reelUsed.add(m.url));\n  const reelMedia = [...opening, ...stops.map((stop) => pickFor(stop, i, reelStyle, reelUsed)).filter(Boolean)].slice(0, reelPace.scenes);\n\n  // Stills: photos first (a clip shows one frame), starting at a different stop per idea.\n  const stillUsed = new Set();\n  const rotated = stops.length ? [...stops.slice(i % stops.length), ...stops.slice(0, i % stops.length)] : [];\n  const stillList = rotated.map((stop) => pickFor(stop, i, 'Stills', stillUsed)).filter(Boolean);\n\n  if (formats.includes('Reel')) {\n    if (reelMedia.length === 0) problems.push(`${concept.concept} Reel: no footage matched the itinerary${errorNote}`);\n    else jobs.push({\n      json: { concept, format: 'Reel', renderRequest: request('Reel', 'TourPromo', concept.concept, {\n        hook: concept.hook,\n        captions: concept.onScreenText,\n        callToAction: concept.callToAction,\n        musicMood: concept.musicMood,\n        ...musicFor(concept),\n        targetDurationSeconds: reelPace.seconds,\n        media: reelMedia,\n      }) },\n    });\n  }\n\n  if (stillList.length === 0) {\n    if (formats.some((f) => f !== 'Reel')) problems.push(`${concept.concept} images: no footage matched the itinerary${errorNote}`);\n    return;\n  }\n  const still = (format, composition, extra) => ({\n    json: { concept, format, renderRequest: request(format, composition, concept.concept, { callToAction: concept.callToAction, media: stillList, ...extra }) },\n  });\n  if (formats.includes('ImagePost'))\n    jobs.push(still('ImagePost', 'TourImagePost', { headline: concept.imageHeadline || concept.hook, bullets: concept.bullets }));\n  if (formats.includes('Carousel'))\n    jobs.push(still('Carousel', 'TourCarouselSlide', { headline: concept.imageHeadline || concept.hook, slides: carouselSlides(concept) }));\n  if (formats.includes('Story'))\n    jobs.push(still('Story', 'TourStory', { headline: concept.storyHeadline || concept.imageHeadline || concept.hook, callToAction: concept.storyCallToAction || concept.callToAction }));\n});\n\n// Quick formats first: an image renders in seconds, a Reel takes much longer. Each post is shown\n// in the studio as soon as it renders, so the user has something to review almost right away.\nconst RENDER_ORDER = ['ImagePost', 'Story', 'Carousel', 'Reel'];\njobs.sort((a, b) => RENDER_ORDER.indexOf(a.json.format) - RENDER_ORDER.indexOf(b.json.format)); // stable: concept order kept\n\nif (jobs.length === 0) {\n  throw new Error(`No ${sourcing.mode === 'UserOnly' ? 'library' : 'stock'} footage matched the itinerary's stops. ${problems.join(' | ')}`);\n}\n\nreturn jobs;"
       },
       "onError": "continueErrorOutput"
     },
@@ -1043,7 +1005,7 @@
         ],
         [
           {
-            "node": "Pexels videos",
+            "node": "Stock queries",
             "type": "main",
             "index": 0
           }
@@ -1098,25 +1060,25 @@
       "main": [
         [
           {
-            "node": "Back to concepts",
+            "node": "Stock queries",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Back to concepts": {
+    "Stock queries": {
       "main": [
         [
           {
-            "node": "Pexels videos",
+            "node": "Pixabay videos",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Pexels videos": {
+    "Pixabay videos": {
       "main": [
         [
           {
@@ -1131,43 +1093,25 @@
       "main": [
         [
           {
-            "node": "Library media?",
+            "node": "Rank requests",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Library media?": {
+    "Rank requests": {
       "main": [
         [
           {
-            "node": "Scene queries",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Assemble render jobs",
+            "node": "Gemini: embed stock",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Scene queries": {
-      "main": [
-        [
-          {
-            "node": "Gemini: embed scenes",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Gemini: embed scenes": {
+    "Gemini: embed stock": {
       "main": [
         [
           {
