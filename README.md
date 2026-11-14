@@ -36,6 +36,14 @@ the Next.js server (port 9229).
 
 ## Notes
 
+- **Scaling (queue mode + several renderers).**
+  - **n8n queue mode:** `n8n` takes webhooks and serves the editor, and puts each run on a Redis queue (`redis`). `n8n-worker` copies run the queued work in parallel. All of them share one environment block (`x-n8n-environment` in `docker-compose.yml`).
+  - **Renderers:** several `renderer` copies sit behind `renderer-lb` (nginx, `infra/renderer-lb/nginx.conf`). Each renderer makes one post at a time, so "least connections" sends each new job to the least busy one, and a job is never retried on another renderer once it started.
+  - **Sizing:** set `RENDERER_REPLICAS`, `N8N_WORKERS` and `N8N_WORKER_CONCURRENCY` in `.env`, then `docker compose up -d`. A renderer needs about 1–2 GB of memory while rendering.
+  - **Tested:** two campaigns started together render side by side, finishing in about 3 min instead of about 6.
+  - **First start:** a new renderer copy installs its packages and browser, which takes a few minutes.
+  - **Commands:** `docker compose exec renderer …` runs in copy 1 (`--index 2` for the second).
+
 - **Windows file watching.** Docker Desktop doesn't forward file events into bind mounts from
   `C:\`, so .NET and Next.js poll (`DOTNET_USE_POLLING_FILE_WATCHER`, `NEXT_WATCH_POLL_INTERVAL_MS`).
   Cloning into the WSL2 filesystem is faster; then set `NEXT_WATCH_POLL_INTERVAL_MS=0`.

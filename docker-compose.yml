@@ -9,7 +9,58 @@
 
 name: travelapp
 
+# n8n runs in queue mode: the main instance takes webhooks (and serves the editor) and puts each
+# run on a Redis queue; workers run them in parallel. Main and workers need the same settings.
+x-n8n-environment: &n8n-environment
+  DB_TYPE: postgresdb
+  DB_POSTGRESDB_HOST: postgres
+  DB_POSTGRESDB_PORT: 5432
+  DB_POSTGRESDB_DATABASE: n8n
+  DB_POSTGRESDB_USER: ${POSTGRES_USER}
+  DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+  # Encrypts credentials stored in n8n. Losing it means re-entering every credential.
+  N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
+  EXECUTIONS_MODE: queue
+  QUEUE_BULL_REDIS_HOST: redis
+  QUEUE_BULL_REDIS_PORT: 6379
+  # Lets a worker finish its current runs (renders take minutes) before it stops.
+  N8N_GRACEFUL_SHUTDOWN_TIMEOUT: "600"
+  N8N_HOST: localhost
+  N8N_PORT: 5678
+  N8N_PROTOCOL: http
+  N8N_WEBHOOK_URL: http://localhost:5678/
+  GENERIC_TIMEZONE: ${TZ:-UTC}
+  TZ: ${TZ:-UTC}
+  N8N_RUNNERS_ENABLED: "true"
+  N8N_DIAGNOSTICS_ENABLED: "false"
+  N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+  # Code nodes: `crypto` for HMAC signing; long task timeout because Meta video processing is polled.
+  NODE_FUNCTION_ALLOW_BUILTIN: crypto
+  N8N_RUNNERS_TASK_TIMEOUT: "900"
+  # Workflows read the TRAVELAPP_* values below via $env.
+  N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+  TRAVELAPP_WEBHOOK_HMAC_SECRET: ${N8N_WEBHOOK_HMAC_SECRET:?set N8N_WEBHOOK_HMAC_SECRET in .env}
+  TRAVELAPP_BACKEND_URL: http://backend:5000
+  # The renderer balancer: it hands each job to the least busy renderer.
+  TRAVELAPP_RENDERER_URL: http://renderer-lb:3100
+  TRAVELAPP_META_GRAPH_VERSION: ${META_GRAPH_API_VERSION:-v24.0}
+
 services:
+  # Queue for n8n runs (queue mode).
+  redis:
+    image: redis:7.4-alpine
+    container_name: travelapp-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [travel-net]
+
   postgres:
     image: postgres:16-alpine
     container_name: travelapp-postgres
@@ -38,33 +89,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
-      DB_TYPE: postgresdb
-      DB_POSTGRESDB_HOST: postgres
-      DB_POSTGRESDB_PORT: 5432
-      DB_POSTGRESDB_DATABASE: n8n
-      DB_POSTGRESDB_USER: ${POSTGRES_USER}
-      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
-      # Encrypts credentials stored in n8n. Losing it means re-entering every credential.
-      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
-      N8N_HOST: localhost
-      N8N_PORT: 5678
-      N8N_PROTOCOL: http
-      N8N_WEBHOOK_URL: http://localhost:5678/
-      GENERIC_TIMEZONE: ${TZ:-UTC}
-      TZ: ${TZ:-UTC}
-      N8N_RUNNERS_ENABLED: "true"
-      N8N_DIAGNOSTICS_ENABLED: "false"
-      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
-      # Code nodes: `crypto` for HMAC signing; long task timeout because Meta video processing is polled.
-      NODE_FUNCTION_ALLOW_BUILTIN: crypto
-      N8N_RUNNERS_TASK_TIMEOUT: "900"
-      # Workflows read the TRAVELAPP_* values below via $env.
-      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
-      TRAVELAPP_WEBHOOK_HMAC_SECRET: ${N8N_WEBHOOK_HMAC_SECRET:?set N8N_WEBHOOK_HMAC_SECRET in .env}
-      TRAVELAPP_BACKEND_URL: http://backend:5000
-      TRAVELAPP_RENDERER_URL: http://renderer:3100
-      TRAVELAPP_META_GRAPH_VERSION: ${META_GRAPH_API_VERSION:-v24.0}
+      <<: *n8n-environment
     volumes:
       - n8n_data:/home/node/.n8n
       # Workflow + placeholder-credential JSON for `n8n import:*` (see n8n/README.md).
@@ -73,6 +101,31 @@ services:
       - "127.0.0.1:5678:5678"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks: [travel-net]
+
+  # Runs the queued n8n work (generation, media, samples, publishing) in parallel. Scale with
+  # N8N_WORKERS in .env; each worker handles up to N8N_WORKER_CONCURRENCY runs at once (most of a
+  # run is waiting on the AI or the renderer, so 10 is light).
+  n8n-worker:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-latest}
+    restart: unless-stopped
+    command: ["worker", "--concurrency=${N8N_WORKER_CONCURRENCY:-10}"]
+    deploy:
+      replicas: ${N8N_WORKERS:-2}
+    depends_on:
+      n8n:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *n8n-environment
+      QUEUE_HEALTH_CHECK_ACTIVE: "true"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz/readiness').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -197,12 +250,15 @@ services:
       start_period: 120s
     networks: [travel-net]
 
+  # Several renderers (RENDERER_REPLICAS in .env), each making one post at a time; n8n reaches them
+  # through renderer-lb, which sends every job to the least busy one.
   renderer:
     build:
       context: ./renderer
       dockerfile: Dockerfile.dev
-    container_name: travelapp-renderer
     restart: unless-stopped
+    deploy:
+      replicas: ${RENDERER_REPLICAS:-2}
     environment:
       PORT: 3100
       COMPOSITION_ENTRY: /app/composition/index.ts
@@ -224,8 +280,6 @@ services:
       - media:/data/media
       # Renders from before media storage existed (read-only; served for old posts).
       - renders:/data/renders:ro
-    ports:
-      - "127.0.0.1:3100:3100"
     # Chrome uses /dev/shm heavily; Docker's 64 MB default crashes renders.
     shm_size: 1gb
     healthcheck:
@@ -234,6 +288,26 @@ services:
       timeout: 5s
       retries: 20
       start_period: 180s
+    networks: [travel-net]
+
+  # Balancer in front of the renderers: least connections = least busy (a render holds its request
+  # open until the file is written). Published on 127.0.0.1:3100 for health checks.
+  renderer-lb:
+    image: nginx:1.28-alpine
+    container_name: travelapp-renderer-lb
+    restart: unless-stopped
+    depends_on:
+      renderer:
+        condition: service_started
+    volumes:
+      - ./infra/renderer-lb/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:3100:3100"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/lb-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
     networks: [travel-net]
 
   # Public address for local testing with Facebook/Instagram (they download post media from it).
@@ -261,6 +335,7 @@ networks:
 volumes:
   postgres_data:
   n8n_data:
+  redis_data:
   nuget_cache:
   dataprotection_keys:
   renders:
