@@ -71,7 +71,7 @@ Changing a workflow: see `n8n/README.md` (rebuild → `n8n import:workflow` → 
 ## Where things stand (2026-11-19)
 
 - **Done:** Docker stack, .NET API, n8n workflows, renderer, studio/calendar/library UI, tours and media library with folders, image/carousel/story/Reel formats, itinerary-matched stock footage (Pixabay; Pexels removed), Meta login + publishing + paused ads + analytics, team roles and invites, the agency's own AI model, opt-in AI video clips, queue-mode scaling, the showcase video.
-- **WhatsApp (PR #1, branch `whatsapp`):** built and unit-tested, checked only with simulated messages. To test for real: add the WhatsApp product and a test number to the Meta app (`WHATSAPP_DEV_*` in `.env`), register the callback in Meta (README → WhatsApp), and link an ad account to the test Page for chat ads. Production needs Tech Provider onboarding, business verification, App Review and a paid Gemini key; message rates (`WhatsApp:Rates`) are not filled in.
+- **WhatsApp (merged in PR #1):** built and unit-tested, checked only with simulated messages. To test for real: add the WhatsApp product and a test number to the Meta app (`WHATSAPP_DEV_*` in `.env`), register the callback in Meta (README → WhatsApp), and link an ad account to the test Page for chat ads. Production needs Tech Provider onboarding, business verification, App Review and a paid Gemini key; message rates (`WhatsApp:Rates`) are not filled in.
 - **Next / deferred:** TikTok and WhatsApp-Channels publishing, billing, production deploy (Hetzner), Meta app review; built-in mood music folders in `renderer/audio` are still empty.
 
 ## Not in git (bring it separately if needed)
