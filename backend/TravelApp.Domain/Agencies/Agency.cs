@@ -15,6 +15,8 @@ public sealed class Agency : Entity
     public string? Website { get; private set; }
     public string? Email { get; private set; }
     public string? City { get; private set; }
+    /// <summary>ISO 3166 code ("PK"): turns local numbers ("0300 …") into international ones for WhatsApp links.</summary>
+    public string? CountryCode { get; private set; }
 
     public AgencyPreferences Preferences { get; private set; } = null!;
 
@@ -40,10 +42,14 @@ public sealed class Agency : Entity
         string? website,
         string? email,
         string? city,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        string? countryCode = null)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new DomainException("The agency name is required.");
+        var country = Clean(countryCode)?.ToUpperInvariant();
+        if (country is not null && (country.Length != 2 || !country.All(char.IsAsciiLetterUpper)))
+            throw new DomainException("Choose the agency's country.");
 
         Name = name.Trim();
         Tagline = Clean(tagline);
@@ -52,6 +58,7 @@ public sealed class Agency : Entity
         Website = Clean(website);
         Email = Clean(email)?.ToLowerInvariant();
         City = Clean(city);
+        CountryCode = country;
         UpdatedAt = now;
     }
 

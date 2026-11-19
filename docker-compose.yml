@@ -168,6 +168,19 @@ services:
       Meta__AppSecret: ${META_APP_SECRET:-}
       Meta__LoginConfigId: ${META_LOGIN_CONFIG_ID:-}
       Meta__GraphVersion: ${META_GRAPH_API_VERSION:-v24.0}
+      # WhatsApp Business Platform (Settings → WhatsApp). Callback address for Meta:
+      # ${BACKEND_PUBLIC_URL}/api/webhooks/meta/whatsapp with WHATSAPP_WEBHOOK_VERIFY_TOKEN as the verify token.
+      WhatsApp__AppId: ${META_APP_ID:-}
+      # The WhatsApp assistant and voice notes use this model when an agency hasn't chosen its own.
+      # Use a PAID key in production: WhatsApp's terms forbid customer messages being used for model training.
+      Ai__BuiltIn__ApiKey: ${GOOGLE_AI_STUDIO_API_KEY:-}
+      WhatsApp__GraphVersion: ${WHATSAPP_GRAPH_API_VERSION:-v24.0}
+      WhatsApp__WebhookVerifyToken: ${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-}
+      WhatsApp__SignupConfigId: ${WHATSAPP_SIGNUP_CONFIG_ID:-}
+      # Development only: Meta's free test number (WhatsApp → API Setup in the Meta app dashboard).
+      WhatsApp__Dev__WabaId: ${WHATSAPP_DEV_WABA_ID:-}
+      WhatsApp__Dev__PhoneNumberId: ${WHATSAPP_DEV_PHONE_NUMBER_ID:-}
+      WhatsApp__Dev__AccessToken: ${WHATSAPP_DEV_ACCESS_TOKEN:-}
       App__FrontendUrl: ${FRONTEND_PUBLIC_URL:-http://localhost:3000}
       # Team invitations: Mailpit catches everything in development (http://localhost:8025).
       Email__SmtpHost: ${SMTP_HOST:-mailpit}

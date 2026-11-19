@@ -34,7 +34,9 @@ public sealed record AdDto(
     long? Views,
     long? Clicks,
     decimal? Spend,
-    IReadOnlyList<AdChangeDto> History);
+    IReadOnlyList<AdChangeDto> History,
+    // "Reach" or "WhatsAppChats".
+    AdGoal Goal = AdGoal.Reach);
 
 internal sealed class AdReader(IApplicationDbContext db, IMediaStorage storage)
 {
@@ -55,6 +57,7 @@ internal sealed class AdReader(IApplicationDbContext db, IMediaStorage storage)
                 .Where(s => publicationIds.Contains(s.PublicationId) && s.Channel == InsightChannel.Ad)
                 .ToListAsync(cancellationToken))
             .GroupBy(s => s.PublicationId).ToDictionary(g => g.Key, g => g.OrderBy(s => s.Date).Last());
+        var goals = await db.Publications.AsNoTracking().Where(p => publicationIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.AdGoal, cancellationToken);
 
         var thumbIds = posts.Values.Select(Thumb).Where(a => a?.MediaFileId is not null).Select(a => a!.MediaFileId!.Value).ToList();
         var files = await db.MediaFiles.AsNoTracking().Where(f => thumbIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, f => f.RelativePath, cancellationToken);
@@ -67,7 +70,7 @@ internal sealed class AdReader(IApplicationDbContext db, IMediaStorage storage)
             var m = metrics.GetValueOrDefault(ad.PublicationId);
             return new AdDto(ad.Id, ad.PostId, post?.Headline ?? "Deleted post", post?.Format ?? PostFormat.Reel, url, pages.GetValueOrDefault(ad.MetaAccountId, "Page"),
                 ad.MetaAdId, ad.Status, ad.IsActive, ad.IsManageable, ad.DailyBudget, ad.Currency, ad.EndTime, ad.CreatedAt, ad.LastSyncedAt, FriendlyErrors.For(ad.LastError, ErrorArea.Ads),
-                m?.Reach, m?.Views, m?.Clicks, m?.Spend, [.. history[ad.Id]]);
+                m?.Reach, m?.Views, m?.Clicks, m?.Spend, [.. history[ad.Id]], goals.GetValueOrDefault(ad.PublicationId, AdGoal.Reach));
         })];
     }
 

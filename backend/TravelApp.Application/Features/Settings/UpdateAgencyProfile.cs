@@ -15,7 +15,9 @@ public sealed record UpdateAgencyProfileCommand(
     string? WhatsAppNumber,
     string? Website,
     string? Email,
-    string? City) : IRequest<AgencyProfileDto>;
+    string? City,
+    // ISO 3166 code; "" clears it, null keeps the saved one (older clients don't send it).
+    string? CountryCode = null) : IRequest<AgencyProfileDto>;
 
 internal sealed class UpdateAgencyProfileValidator : AbstractValidator<UpdateAgencyProfileCommand>
 {
@@ -34,6 +36,8 @@ internal sealed class UpdateAgencyProfileValidator : AbstractValidator<UpdateAge
             .When(x => !string.IsNullOrWhiteSpace(x.Website));
         RuleFor(x => x.Email).EmailAddress().MaximumLength(256).When(x => !string.IsNullOrWhiteSpace(x.Email));
         RuleFor(x => x.City).MaximumLength(100);
+        RuleFor(x => x.CountryCode).Must(c => TravelApp.Domain.WhatsApp.WhatsAppLink.CallingCodes.ContainsKey(c!.Trim()))
+            .WithMessage("Choose the agency's country from the list.").When(x => !string.IsNullOrWhiteSpace(x.CountryCode));
     }
 
     private static bool BeWebsite(string? value) => UpdateAgencyProfileHandler.NormalizeWebsite(value) is not null;
@@ -55,7 +59,8 @@ internal sealed class UpdateAgencyProfileHandler(IApplicationDbContext db, ICurr
             NormalizeWebsite(request.Website),
             request.Email,
             request.City,
-            time.GetUtcNow());
+            time.GetUtcNow(),
+            request.CountryCode ?? agency.CountryCode);
         await db.SaveChangesAsync(cancellationToken);
         return AgencyProfileDto.From(agency);
     }

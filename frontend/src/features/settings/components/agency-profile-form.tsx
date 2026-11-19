@@ -6,7 +6,9 @@ import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { NativeSelect } from '@/components/native-select';
 import { StorageMeter } from '@/components/storage-meter';
+import { countryOptions } from '@/features/whatsapp/countries';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -26,9 +28,10 @@ const schema = z.object({
   website: z.string().trim().max(200),
   email: z.union([z.literal(''), z.email('Enter a valid email address.')]),
   city: z.string().trim().max(100),
+  countryCode: z.string(),
 });
 type Values = z.infer<typeof schema>;
-const FIELDS = ['name', 'tagline', 'contactPhone', 'whatsAppNumber', 'website', 'email', 'city'] as const;
+const FIELDS = ['name', 'tagline', 'contactPhone', 'whatsAppNumber', 'website', 'email', 'city', 'countryCode'] as const;
 
 const toForm = (p: AgencyProfile): Values => ({
   name: p.name,
@@ -38,6 +41,7 @@ const toForm = (p: AgencyProfile): Values => ({
   website: p.website ?? '',
   email: p.email ?? '',
   city: p.city ?? '',
+  countryCode: p.countryCode ?? '',
 });
 
 const orNull = (value: string) => (value.trim() ? value.trim() : null);
@@ -45,7 +49,7 @@ const orNull = (value: string) => (value.trim() ? value.trim() : null);
 export function AgencyProfileForm() {
   const settings = useSettings();
   const update = useUpdateProfile();
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: toForm({ name: '', tagline: null, contactPhone: null, whatsAppNumber: null, website: null, email: null, city: null }) });
+  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: toForm({ name: '', tagline: null, contactPhone: null, whatsAppNumber: null, website: null, email: null, city: null, countryCode: null }) });
   const { errors, isDirty } = form.formState;
 
   useEffect(() => {
@@ -62,6 +66,8 @@ export function AgencyProfileForm() {
         website: orNull(values.website),
         email: orNull(values.email),
         city: orNull(values.city),
+        // '' clears the country; the API keeps it only when the field is left out entirely.
+        countryCode: values.countryCode,
       },
       {
         onSuccess: (profile) => {
@@ -114,7 +120,20 @@ export function AgencyProfileForm() {
                 {text('name', 'Agency name', { autoComplete: 'organization' })}
                 {text('city', 'City', { placeholder: 'Lahore', autoComplete: 'address-level2' })}
               </div>
-              {text('tagline', 'Tagline (optional)', { placeholder: 'Journeys made personal' })}
+              <div className="grid gap-4 sm:grid-cols-2">
+                {text('tagline', 'Tagline (optional)', { placeholder: 'Journeys made personal' })}
+                <Field data-invalid={!!errors.countryCode}>
+                  <FieldLabel htmlFor="countryCode">Country</FieldLabel>
+                  <NativeSelect id="countryCode" aria-invalid={!!errors.countryCode} {...form.register('countryCode')}>
+                    <option value="">Choose…</option>
+                    {countryOptions().map(([code, name]) => (
+                      <option key={code} value={code}>{name}</option>
+                    ))}
+                  </NativeSelect>
+                  <FieldDescription>Lets WhatsApp chat links work with local numbers like 0300 1234567.</FieldDescription>
+                  <FieldError errors={[errors.countryCode]} />
+                </Field>
+              </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 {text('whatsAppNumber', 'WhatsApp number', {
                   placeholder: '+92 300 1234567',

@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Users,
   type LucideIcon,
+  MessageCircle,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -189,6 +190,11 @@ function AdCard({ ad, canManage, onActivate, onEdit }: { ad: Ad; canManage: bool
                   {style.label}
                 </ToneBadge>
                 <FormatBadge format={ad.format} />
+                {ad.goal === 'WhatsAppChats' && (
+                  <ToneBadge tone="emerald" icon={MessageCircle}>
+                    WhatsApp chats
+                  </ToneBadge>
+                )}
                 <span>· {ad.pageName}</span>
               </div>
             </div>

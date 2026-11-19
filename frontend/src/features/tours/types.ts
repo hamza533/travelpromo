@@ -21,9 +21,17 @@ export type Tour = {
   updatedAt: string;
   /** Its folder on the Tours page (null = unfiled). */
   folderId: string | null;
+  /** Short code carried in WhatsApp chat links ("T1F150"). */
+  refCode: string | null;
+  /** Details the WhatsApp assistant may quote. */
+  inclusions: string[];
+  exclusions: string[];
+  departures: string | null;
+  assistantNotes: string | null;
 };
 
-export type TourRequest = Pick<Tour, 'title' | 'destination' | 'durationDays' | 'priceFrom' | 'currency' | 'priceBasis' | 'itinerary' | 'highlights' | 'targetAudience'>;
+export type TourRequest = Pick<Tour, 'title' | 'destination' | 'durationDays' | 'priceFrom' | 'currency' | 'priceBasis' | 'itinerary' | 'highlights' | 'targetAudience'> &
+  Partial<Pick<Tour, 'inclusions' | 'exclusions' | 'departures' | 'assistantNotes'>>;
 
 export const formatPrice = (amount: number, currency: string) => {
   try {

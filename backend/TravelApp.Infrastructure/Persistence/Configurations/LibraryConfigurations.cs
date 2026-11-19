@@ -21,6 +21,12 @@ internal sealed class TourConfiguration : IEntityTypeConfiguration<Tour>
         b.Property(x => x.Itinerary).IsRequired();
         b.Property(x => x.Highlights); // text[]
         b.Property(x => x.TargetAudience).HasMaxLength(500);
+        b.Property(x => x.RefCode).HasMaxLength(8).IsRequired();
+        b.Property(x => x.Inclusions); // text[]
+        b.Property(x => x.Exclusions); // text[]
+        b.Property(x => x.Departures).HasMaxLength(Tour.MaxDeparturesLength);
+        b.Property(x => x.AssistantNotes).HasMaxLength(Tour.MaxAssistantNotesLength);
+        b.HasIndex(x => new { x.AgencyId, x.RefCode }).IsUnique();
         b.Property(x => x.Version).IsRowVersion();
 
         b.HasOne<Agency>().WithMany().HasForeignKey(x => x.AgencyId).OnDelete(DeleteBehavior.Cascade);

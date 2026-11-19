@@ -29,7 +29,7 @@ public sealed class MetaOptions
 
     /// <summary>Organic posting + Instagram + ads. Used when no LoginConfigId is set.</summary>
     public string Scopes { get; init; } =
-        "pages_show_list,pages_read_engagement,pages_manage_posts,read_insights,instagram_basic,instagram_content_publish,instagram_manage_insights,business_management,ads_management,ads_read";
+        "pages_show_list,pages_read_engagement,pages_manage_posts,read_insights,instagram_basic,instagram_content_publish,instagram_manage_insights,business_management,ads_management,ads_read,pages_manage_ads";
 }
 
 /// <summary>Facebook Login and the few Graph calls the API makes itself (the publish workflow does the rest).</summary>

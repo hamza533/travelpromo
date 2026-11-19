@@ -14,9 +14,10 @@ public sealed record AgencyProfileDto(
     string? WhatsAppNumber,
     string? Website,
     string? Email,
-    string? City)
+    string? City,
+    string? CountryCode)
 {
-    public static AgencyProfileDto From(Agency a) => new(a.Name, a.Tagline, a.ContactPhone, a.WhatsAppNumber, a.Website, a.Email, a.City);
+    public static AgencyProfileDto From(Agency a) => new(a.Name, a.Tagline, a.ContactPhone, a.WhatsAppNumber, a.Website, a.Email, a.City, a.CountryCode);
 }
 
 public sealed record PreferencesDto(

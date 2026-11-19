@@ -17,6 +17,7 @@ internal sealed class PublicationDispatcher(
     ITokenProtector tokenProtector,
     IMediaStorage storage,
     TimeProvider time,
+    WhatsApp.WhatsAppLinks whatsAppLinks,
     ILogger<PublicationDispatcher> logger)
 {
     public async Task DispatchAsync(Publication publication)
@@ -75,6 +76,16 @@ internal sealed class PublicationDispatcher(
             throw new PublishPreparationException("The stored Meta token can't be decrypted. Reconnect the account.", ex);
         }
 
+        // Chat ads: the greeting and the message the customer's WhatsApp opens with (current settings).
+        string? adGreeting = null, adPrefilled = null;
+        if (publication.CreateAd && publication.AdGoal == AdGoal.WhatsAppChats)
+        {
+            var settings = await db.AgencyWhatsAppSettings.AsNoTracking().SingleOrDefaultAsync(s => s.AgencyId == publication.AgencyId, ct);
+            adGreeting = settings?.GreetingOrDefault ?? Domain.Agencies.AgencyWhatsAppSettings.DefaultAdGreeting;
+            var (link, _) = await whatsAppLinks.ForPostAsync(publication.AgencyId, post.Id, ct, requireLinksOn: false);
+            adPrefilled = link?.Message;
+        }
+
         var media = post.Assets.Where(a => a.Role != PostAssetRole.Thumbnail).OrderBy(a => a.Order).Select(UrlOf).ToList();
         var thumbnail = post.Assets.FirstOrDefault(a => a.Role == PostAssetRole.Thumbnail) is { } t ? UrlOf(t) : null;
 
@@ -92,7 +103,13 @@ internal sealed class PublicationDispatcher(
             publication.Platforms.HasFlag(PublishPlatforms.Facebook),
             publication.Platforms.HasFlag(PublishPlatforms.Instagram),
             publication.CreateAd,
-            publication.DailyBudget);
+            publication.DailyBudget,
+            publication.InstagramCaption,
+            publication.AdGoal.ToString(),
+            publication.AdCountries,
+            publication.AdCaption,
+            adGreeting,
+            adPrefilled);
     }
 }
 

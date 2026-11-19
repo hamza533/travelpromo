@@ -92,6 +92,10 @@ internal sealed class PublicationConfiguration : IEntityTypeConfiguration<Public
         b.Property(x => x.Platforms).HasConversion<int>();
         b.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
         b.Property(x => x.Caption).HasMaxLength(2600).IsRequired();
+        b.Property(x => x.InstagramCaption).HasMaxLength(2600);
+        b.Property(x => x.AdCaption).HasMaxLength(2600);
+        b.Property(x => x.AdGoal).HasConversion<string>().HasMaxLength(20).HasDefaultValue(AdGoal.Reach);
+        b.Property(x => x.AdCountries); // text[]
         b.Property(x => x.DailyBudget).HasPrecision(12, 2);
         b.Property(x => x.LastError).HasMaxLength(2000);
         b.Property(x => x.FacebookPostId).HasMaxLength(128);

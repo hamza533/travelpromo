@@ -27,6 +27,8 @@ public enum AiTask
     Draft,
     /// <summary>Describing and tagging uploaded photos and videos (needs a model that can see images).</summary>
     Tagging,
+    /// <summary>Answering customers on WhatsApp (the assistant).</summary>
+    Chat,
 }
 
 /// <summary>
@@ -51,6 +53,7 @@ public sealed partial class AgencyAiSettings : Entity
     public bool UseForCopy { get; private set; }
     public bool UseForDrafts { get; private set; }
     public bool UseForTagging { get; private set; }
+    public bool UseForChat { get; private set; }
     public DateTimeOffset? LastTestedAt { get; private set; }
     public bool? LastTestOk { get; private set; }
     public string? LastTestMessage { get; private set; }
@@ -62,16 +65,16 @@ public sealed partial class AgencyAiSettings : Entity
     private static partial Regex ModelPattern();
 
     public static AgencyAiSettings Create(Guid agencyId, AiProvider provider, string model, string? baseUrl, string protectedApiKey, string keyHint,
-        bool useForCopy, bool useForDrafts, bool useForTagging, Guid userId, DateTimeOffset now)
+        bool useForCopy, bool useForDrafts, bool useForTagging, Guid userId, DateTimeOffset now, bool useForChat = false)
     {
         var settings = new AgencyAiSettings { AgencyId = agencyId };
-        settings.Update(provider, model, baseUrl, protectedApiKey, keyHint, useForCopy, useForDrafts, useForTagging, userId, now);
+        settings.Update(provider, model, baseUrl, protectedApiKey, keyHint, useForCopy, useForDrafts, useForTagging, userId, now, useForChat);
         return settings;
     }
 
     /// <summary>Changes the model; a null key keeps the current one (the UI never has it to send back).</summary>
     public void Update(AiProvider provider, string model, string? baseUrl, string? protectedApiKey, string? keyHint,
-        bool useForCopy, bool useForDrafts, bool useForTagging, Guid userId, DateTimeOffset now)
+        bool useForCopy, bool useForDrafts, bool useForTagging, Guid userId, DateTimeOffset now, bool useForChat = false)
     {
         if (!Enum.IsDefined(provider)) throw new DomainException("Choose an AI provider.");
         var cleanModel = (model ?? string.Empty).Trim();
@@ -79,7 +82,7 @@ public sealed partial class AgencyAiSettings : Entity
         if (cleanModel.Length > MaxModelLength || !ModelPattern().IsMatch(cleanModel)) throw new DomainException("That model name doesn't look right. Copy it exactly as your provider lists it.");
         if (provider == AiProvider.Custom && string.IsNullOrWhiteSpace(baseUrl)) throw new DomainException("Enter the web address of your AI service.");
         if (protectedApiKey is null && ProtectedApiKey is null) throw new DomainException("Enter your API key.");
-        if (!useForCopy && !useForDrafts && !useForTagging) throw new DomainException("Pick at least one job for your own model, or switch back to the built-in AI.");
+        if (!useForCopy && !useForDrafts && !useForTagging && !useForChat) throw new DomainException("Pick at least one job for your own model, or switch back to the built-in AI.");
 
         var cleanBaseUrl = provider == AiProvider.Custom ? NormalizeBaseUrl(baseUrl) : null;
         var changedTarget = Provider != provider || !string.Equals(BaseUrl, cleanBaseUrl, StringComparison.Ordinal) || protectedApiKey is not null;
@@ -97,6 +100,7 @@ public sealed partial class AgencyAiSettings : Entity
         UseForCopy = useForCopy;
         UseForDrafts = useForDrafts;
         UseForTagging = useForTagging;
+        UseForChat = useForChat;
         UpdatedByUserId = userId;
         UpdatedAt = now;
         if (changedTarget) { LastTestedAt = null; LastTestOk = null; LastTestMessage = null; }
@@ -107,6 +111,7 @@ public sealed partial class AgencyAiSettings : Entity
         AiTask.Copy => UseForCopy,
         AiTask.Draft => UseForDrafts,
         AiTask.Tagging => UseForTagging,
+        AiTask.Chat => UseForChat,
         _ => false,
     };
 

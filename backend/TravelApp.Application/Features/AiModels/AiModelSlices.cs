@@ -22,7 +22,8 @@ public sealed record AiModelSettingsDto(
     DateTimeOffset? LastTestedAt,
     bool? LastTestOk,
     string? LastTestMessage,
-    IReadOnlyList<AiProviderInfo> Providers);
+    IReadOnlyList<AiProviderInfo> Providers,
+    bool UseForChat = false);
 
 public sealed record AiModelTestResult(bool Ok, string Message);
 
@@ -30,7 +31,7 @@ internal static class AiModelSettingsMapping
 {
     public static AiModelSettingsDto ToDto(AgencyAiSettings? s) => s is null
         ? new(false, null, null, null, null, false, false, false, null, null, null, AiProviderCatalog.All)
-        : new(true, s.Provider, s.Model, s.BaseUrl, s.KeyHint, s.UseForCopy, s.UseForDrafts, s.UseForTagging, s.LastTestedAt, s.LastTestOk, s.LastTestMessage, AiProviderCatalog.All);
+        : new(true, s.Provider, s.Model, s.BaseUrl, s.KeyHint, s.UseForCopy, s.UseForDrafts, s.UseForTagging, s.LastTestedAt, s.LastTestOk, s.LastTestMessage, AiProviderCatalog.All, s.UseForChat);
 }
 
 // ── Read ──────────────────────────────────────────────────────────────────────
@@ -53,7 +54,8 @@ public sealed record SaveAiModelSettingsCommand(
     string? ApiKey,
     bool UseForCopy,
     bool UseForDrafts,
-    bool UseForTagging) : IRequest<AiModelSettingsDto>;
+    bool UseForTagging,
+    bool UseForChat = false) : IRequest<AiModelSettingsDto>;
 
 internal sealed class SaveAiModelSettingsValidator : AbstractValidator<SaveAiModelSettingsCommand>
 {
@@ -65,7 +67,7 @@ internal sealed class SaveAiModelSettingsValidator : AbstractValidator<SaveAiMod
         When(x => x.Provider == AiProvider.Custom, () =>
             RuleFor(x => x.BaseUrl).NotEmpty().WithMessage("Enter the web address of your AI service.")
                 .Must(url => client.CheckBaseUrl(url!) is null).WithMessage((_, url) => client.CheckBaseUrl(url!) ?? string.Empty));
-        RuleFor(x => x).Must(x => x.UseForCopy || x.UseForDrafts || x.UseForTagging)
+        RuleFor(x => x).Must(x => x.UseForCopy || x.UseForDrafts || x.UseForTagging || x.UseForChat)
             .WithName("useForCopy").WithMessage("Pick at least one job for your own model.");
     }
 }
@@ -92,13 +94,13 @@ internal sealed class SaveAiModelSettingsHandler(IApplicationDbContext db, ICurr
         if (settings is null)
         {
             settings = AgencyAiSettings.Create(currentUser.AgencyId, request.Provider, request.Model, request.BaseUrl, protectedKey!, hint!,
-                request.UseForCopy, request.UseForDrafts, request.UseForTagging, currentUser.UserId, now);
+                request.UseForCopy, request.UseForDrafts, request.UseForTagging, currentUser.UserId, now, request.UseForChat);
             db.AgencyAiSettings.Add(settings);
         }
         else
         {
             settings.Update(request.Provider, request.Model, request.BaseUrl, protectedKey, hint,
-                request.UseForCopy, request.UseForDrafts, request.UseForTagging, currentUser.UserId, now);
+                request.UseForCopy, request.UseForDrafts, request.UseForTagging, currentUser.UserId, now, request.UseForChat);
         }
         await db.SaveChangesAsync(cancellationToken);
         return AiModelSettingsMapping.ToDto(settings);

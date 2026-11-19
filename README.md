@@ -187,3 +187,30 @@ the Next.js server (port 9229).
   `EmptyState`. Charts follow one rule set: single-series columns with a hover/focus tooltip and a
   table view, and validated channel colors (Facebook blue, Instagram magenta, ads yellow).
 - **Tests:** `docker compose exec backend dotnet test TravelApp.Domain.Tests`.
+
+## WhatsApp
+
+Settings → WhatsApp has one switch per feature (the agency Owner changes them; switching one off
+stops it but keeps what was sent or stored):
+
+| Feature | Needs | How it works |
+|---|---|---|
+| Chat links | The agency's WhatsApp number + country (Agency profile) | Facebook captions get a `wa.me` link, Instagram captions the number as text. The pre-filled message carries a tour code (`(ref T1F150)`, `Tour.RefCode`), so a chat is matched to its tour. "Copy WhatsApp link" on posts and tours. |
+| Share to WhatsApp Status | — | WhatsApp has no Status API: phones get the share sheet, computers a download. |
+| WhatsApp chat ads | Page with a WhatsApp number linked; `pages_manage_ads` (agencies reconnect Meta once) | Ad goal "Get WhatsApp chats" (`n8n/src/publish/create-ad.js`: `OUTCOME_ENGAGEMENT`, destination `WHATSAPP`, `WHATSAPP_MESSAGE` button, greeting + pre-filled tour message). Ads are created PAUSED. Ad countries come from the agency's country. |
+| Inbox | A connected WhatsApp Business number | Meta calls `BACKEND_PUBLIC_URL/api/webhooks/meta/whatsapp` (verify token `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, body signed with the Meta app secret). Chats are keyed by WhatsApp's business-scoped user id; replies only within 24 h of the customer's last message. |
+| AI assistant | Inbox + an AI model | Off / Suggest (drafts for the team) / Auto. Runs in the API (`WhatsAppAssistantWorker`, every 2 s, after an 8 s wait so a burst of messages gets one reply). Uses the agency's own model when "WhatsApp chats" is ticked in Settings → AI model, else the built-in Gemini key (`Ai__BuiltIn__ApiKey` = `GOOGLE_AI_STUDIO_API_KEY`). Code guardrails: amounts not in the tour/notes turn the reply into a draft; booking, payment, complaints, "talk to a person" and low confidence hand over; a daily cap; STOP opts out. |
+| Voice notes | Inbox | Downloaded, stored (`MediaKind.WhatsApp`, counts toward storage) and written out by the built-in model. |
+| Follow-ups | Inbox | Two templates per agency (still interested / enquiry update) submitted to Meta for approval; sent only to customers who agreed to updates. Price estimates come from `WhatsApp:Rates:<country>:Marketing|Utility` (USD, from Meta's rate card); without them the app links to the rate card. |
+
+**Meta setup (once, for production).** Add the WhatsApp product to the Meta app, finish Tech
+Provider onboarding and business verification, get App Review for `whatsapp_business_management`
+and `whatsapp_business_messaging`, create a Facebook Login for Business configuration of the
+"WhatsApp Embedded Signup" kind (`WHATSAPP_SIGNUP_CONFIG_ID`), and register the callback address
+above with the verify token (subscribe to `messages`, `smb_message_echoes`,
+`message_template_status_update`). Use a **paid** Gemini key in production: WhatsApp's terms forbid
+customer messages being used to train models.
+
+**Development.** Meta's free test number (WhatsApp → API Setup) goes in `WHATSAPP_DEV_*`; then
+"Connect test number" appears in Settings → WhatsApp (messages work with up to 5 allowed phones).
+Without a phone, `scripts/whatsapp-simulate.mjs` posts signed sample messages to the local API.

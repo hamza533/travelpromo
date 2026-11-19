@@ -29,6 +29,20 @@ public static class MediaFilesExtensions
                 UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
         }
 
+        // Customers' WhatsApp photos and voice notes are personal data: never served here. Team
+        // members get them through the signed-in /api/whatsapp/media/{messageId} route instead.
+        app.Use(async (context, next) =>
+        {
+            var segments = context.Request.Path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments is { Length: >= 3 } && segments[0] == "media"
+                && string.Equals(segments[2], nameof(TravelApp.Domain.Media.MediaKind.WhatsApp), StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            await next(context);
+        });
+
         app.UseStaticFiles(new StaticFileOptions
         {
             RequestPath = "/media",

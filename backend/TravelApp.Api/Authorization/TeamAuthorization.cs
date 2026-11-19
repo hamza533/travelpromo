@@ -21,6 +21,8 @@ public static class TeamPolicies
     public const string ManageTeam = "team:manage";
     /// <summary>Choose the agency's own AI model and its API key — tied to billing (Owner).</summary>
     public const string ManageAi = "team:ai";
+    /// <summary>Switch WhatsApp features on or off and connect a WhatsApp Business number (Owner).</summary>
+    public const string ManageWhatsApp = "team:whatsapp";
 
     public static void AddTeamPolicies(this AuthorizationOptions options)
     {
@@ -35,6 +37,7 @@ public static class TeamPolicies
         options.AddPolicy(Publish, p => p.RequireAuthenticatedUser().AddRequirements(new TeamRequirement("publish, schedule or create ads", r => r.CanPublish())));
         options.AddPolicy(ManageTeam, p => p.RequireAuthenticatedUser().AddRequirements(new TeamRequirement("manage the team", r => r.CanManageTeam())));
         options.AddPolicy(ManageAi, p => p.RequireAuthenticatedUser().AddRequirements(new TeamRequirement("change the AI model", r => r.CanManageTeam())));
+        options.AddPolicy(ManageWhatsApp, p => p.RequireAuthenticatedUser().AddRequirements(new TeamRequirement("change the WhatsApp settings", r => r.CanManageTeam())));
     }
 }
 

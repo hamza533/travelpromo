@@ -95,6 +95,11 @@ export type PublishRequest = {
   captionOverride: string | null;
   createAd: boolean;
   dailyBudget: number | null;
+  /** Paid ads: 'Reach' (default) or 'WhatsAppChats', and the markets (default: the agency's country). */
+  adGoal?: 'Reach' | 'WhatsAppChats';
+  adCountries?: string[];
+  /** Add the WhatsApp chat link to the caption (omitted = follow Settings → WhatsApp). */
+  includeWhatsAppLink?: boolean;
   /** "YYYY-MM-DDTHH:mm" in the agency's time zone; null = now. */
   scheduledForLocal: string | null;
 };

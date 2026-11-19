@@ -20,11 +20,11 @@ try {
   let container;
   switch (job.format) {
     case 'Reel':
-      container = await graph('POST', `${ig}/media`, { media_type: 'REELS', video_url: job.videoUrl, caption: job.caption, share_to_feed: true }, state.pageToken);
+      container = await graph('POST', `${ig}/media`, { media_type: 'REELS', video_url: job.videoUrl, caption: job.instagramCaption ?? job.caption, share_to_feed: true }, state.pageToken);
       await waitForContainer(container.id, 'Reel');
       break;
     case 'ImagePost':
-      container = await graph('POST', `${ig}/media`, { image_url: job.imageUrls[0], caption: job.caption }, state.pageToken);
+      container = await graph('POST', `${ig}/media`, { image_url: job.imageUrls[0], caption: job.instagramCaption ?? job.caption }, state.pageToken);
       await waitForContainer(container.id, 'image');
       break;
     case 'Carousel': {
@@ -34,7 +34,7 @@ try {
         await waitForContainer(child.id, 'carousel slide');
         children.push(child.id);
       }
-      container = await graph('POST', `${ig}/media`, { media_type: 'CAROUSEL', children: children.join(','), caption: job.caption }, state.pageToken);
+      container = await graph('POST', `${ig}/media`, { media_type: 'CAROUSEL', children: children.join(','), caption: job.instagramCaption ?? job.caption }, state.pageToken);
       await waitForContainer(container.id, 'carousel');
       break;
     }

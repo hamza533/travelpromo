@@ -1,5 +1,6 @@
 'use client';
 
+import { WhatsAppLinkButton } from '@/features/whatsapp/components/whatsapp-buttons';
 import { CalendarRange, Clapperboard, Map as MapIcon, MapPin, Pencil, Plus, Search, Sparkles, Trash2, Wallet } from 'lucide-react';
 import Link from 'next/link';
 import { useDeferredValue, useState } from 'react';
@@ -132,6 +133,7 @@ function TourCard({ tour, canEdit, onEdit }: { tour: Tour; canEdit: boolean; onE
           <Button variant="soft" size="sm" onClick={onEdit}>
             <Pencil className="size-3.5" /> Edit
           </Button>
+          <WhatsAppLinkButton kind="tours" id={tour.id} size="sm" variant="soft" />
           {canEdit && <MoveToFolderMenu section="Tours" itemId={tour.id} folderId={tour.folderId} className="ml-auto text-muted-foreground" />}
           <Button variant="ghost" size="icon-sm" aria-label={`Delete ${tour.title}`} className={cn('text-muted-foreground hover:text-destructive', !canEdit && 'ml-auto')} disabled={remove.isPending} onClick={onDelete}>
             <Trash2 className="size-4" />

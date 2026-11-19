@@ -4,7 +4,8 @@
 //
 // Payload: { publicationId, postId, format, mediaUrls[], thumbnailUrl, caption, decryptedMetaToken,
 //            pageId, instagramAccountId, adAccountId, publishToFacebook, publishToInstagram,
-//            createAd, dailyBudget }
+//            createAd, dailyBudget, instagramCaption, adGoal ("Reach" | "WhatsAppChats"),
+//            adCountries[], adCaption, adGreeting, adPrefilledMessage }
 const payload = $input.first().json.payload;
 
 // ── Settings — edit here ──────────────────────────────────────────────────────
@@ -15,7 +16,7 @@ const config = {
   // campaign in Ads Manager and activates it there.
   adStatus: 'PAUSED',
   adObjective: 'OUTCOME_AWARENESS',
-  adCountries: ['US'], // ISO 3166 codes of the markets to target
+  adCountries: ['US'], // fallback markets when the backend sends none (it sends the agency's country)
   // Instagram/ad video processing is asynchronous on Meta's side.
   pollIntervalSeconds: 10,
   pollMaxAttempts: 30,
@@ -32,6 +33,8 @@ const job = {
   imageUrls: payload.format === 'Reel' ? [] : mediaUrls,
   // Stories have no caption field on either platform.
   caption: payload.format === 'Story' ? '' : payload.caption,
+  // Instagram doesn't make links clickable: it gets the WhatsApp number as text (null = same as caption).
+  instagramCaption: payload.format === 'Story' ? '' : (payload.instagramCaption ?? payload.caption),
 };
 const problem = !SUPPORTED_FORMATS.includes(payload.format)
   ? `Publishing ${payload.format} posts isn't supported.`

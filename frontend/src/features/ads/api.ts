@@ -31,6 +31,8 @@ export type Ad = {
   clicks: number | null;
   spend: number | null;
   history: AdChange[];
+  /** What the ad is optimised for. */
+  goal: 'Reach' | 'WhatsAppChats';
 };
 
 const adsKey = ['ads'] as const;
