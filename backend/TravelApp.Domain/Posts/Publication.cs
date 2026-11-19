@@ -10,6 +10,15 @@ public enum PublishPlatforms
     Instagram = 2,
 }
 
+/// <summary>What a paid ad is optimised for.</summary>
+public enum AdGoal
+{
+    /// <summary>Show the post to as many people as possible.</summary>
+    Reach,
+    /// <summary>Click-to-WhatsApp: the ad's button opens a WhatsApp chat with the agency.</summary>
+    WhatsAppChats,
+}
+
 public enum PublicationStatus
 {
     /// <summary>Waiting for its time (or for the scheduler to pick up a "publish now").</summary>
@@ -44,9 +53,19 @@ public sealed class Publication : Entity
     public PublishPlatforms Platforms { get; private set; }
     /// <summary>Exact text posted (caption + hashtags), frozen when scheduled.</summary>
     public string Caption { get; private set; } = null!;
+    /// <summary>
+    /// Instagram's text when it differs from <see cref="Caption"/> (Facebook): Instagram doesn't make
+    /// links clickable, so it gets the WhatsApp number as plain text instead of a chat link. Null = same.
+    /// </summary>
+    public string? InstagramCaption { get; private set; }
     public bool CreateAd { get; private set; }
     /// <summary>In the ad account's billing currency.</summary>
     public decimal? DailyBudget { get; private set; }
+    public AdGoal AdGoal { get; private set; }
+    /// <summary>ISO 3166 codes of the markets the ad is shown in (empty when there's no ad).</summary>
+    public List<string> AdCountries { get; private set; } = [];
+    /// <summary>The ad's text when it differs from <see cref="Caption"/> (chat ads drop the WhatsApp link line). Null = same.</summary>
+    public string? AdCaption { get; private set; }
 
     public DateTimeOffset ScheduledForUtc { get; private set; }
     public PublicationStatus Status { get; private set; }
@@ -74,10 +93,21 @@ public sealed class Publication : Entity
         bool createAd,
         decimal? dailyBudget,
         DateTimeOffset scheduledForUtc,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        string? instagramCaption = null,
+        AdGoal adGoal = AdGoal.Reach,
+        IEnumerable<string>? adCountries = null,
+        string? adCaption = null)
     {
         if (platforms == PublishPlatforms.None && !createAd)
             throw new DomainException("Choose at least one platform or a paid ad.");
+        if (!Enum.IsDefined(adGoal))
+            throw new DomainException("Choose what the ad should do.");
+        var countries = (adCountries ?? []).Select(c => c.Trim().ToUpperInvariant()).Where(c => c.Length > 0).Distinct().ToList();
+        if (countries.Any(c => c.Length != 2 || !c.All(char.IsAsciiLetterUpper)))
+            throw new DomainException("Choose the ad's countries from the list.");
+        if (countries.Count > 25)
+            throw new DomainException("An ad can target at most 25 countries.");
         if (createAd && dailyBudget is not > 0)
             throw new DomainException("A daily budget above 0 is required for an ad.");
         if (scheduledForUtc < now.AddMinutes(-1))
@@ -90,8 +120,12 @@ public sealed class Publication : Entity
             MetaAccountId = metaAccountId,
             Platforms = platforms,
             Caption = caption,
+            InstagramCaption = instagramCaption is null || instagramCaption == caption ? null : instagramCaption,
             CreateAd = createAd,
             DailyBudget = createAd ? dailyBudget : null,
+            AdGoal = createAd ? adGoal : AdGoal.Reach,
+            AdCountries = createAd ? countries : [],
+            AdCaption = !createAd || adCaption is null || adCaption == caption ? null : adCaption,
             ScheduledForUtc = scheduledForUtc < now ? now : scheduledForUtc,
             Status = PublicationStatus.Scheduled,
             CreatedAt = now,

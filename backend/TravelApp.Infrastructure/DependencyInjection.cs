@@ -48,6 +48,11 @@ public static class DependencyInjection
         services.AddHttpClient<IMetaGraphClient, MetaGraphClient>(client => client.Timeout = TimeSpan.FromSeconds(30));
         services.AddSingleton<IOAuthStateProtector, OAuthStateProtector>();
 
+        // WhatsApp Business Platform: sending, connecting numbers and checking Meta's callback signatures.
+        services.AddOptions<TravelApp.Application.Common.WhatsApp.WhatsAppOptions>().BindConfiguration(TravelApp.Application.Common.WhatsApp.WhatsAppOptions.SectionName);
+        services.AddHttpClient<IWhatsAppClient, WhatsApp.WhatsAppCloudClient>(client => client.Timeout = TimeSpan.FromSeconds(30));
+        services.AddSingleton<Security.MetaWebhookSignature>();
+
         // The agency's own AI model (bring your own key). Timeouts are per call; connections to
         // private addresses are refused unless explicitly allowed for local development.
         services.AddOptions<Ai.AiOptions>().BindConfiguration(Ai.AiOptions.SectionName);
@@ -55,6 +60,8 @@ public static class DependencyInjection
             .ConfigurePrimaryHttpMessageHandler(sp => Ai.AiEndpointGuard.Handler(
                 sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Ai.AiOptions>>().Value.AllowPrivateEndpoints));
         services.AddScoped<IAiModelClient, Ai.AiModelClient>();
+        services.AddOptions<Ai.BuiltInAiOptions>().BindConfiguration(Ai.BuiltInAiOptions.SectionName);
+        services.AddScoped<IAiTargetResolver, Ai.AiTargetResolver>();
     }
 
     private static void AddMedia(IServiceCollection services)
@@ -67,6 +74,7 @@ public static class DependencyInjection
         services.AddSingleton<IMediaStorage, LocalDiskMediaStorage>();
         services.AddHostedService<PublicationScheduler>();
         services.AddHostedService<InsightsSyncService>();
+        services.AddHostedService<WhatsApp.WhatsAppAssistantWorker>();
     }
 
     private static void AddPersistence(IServiceCollection services, IConfiguration configuration)

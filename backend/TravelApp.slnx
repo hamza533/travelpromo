@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="TravelApp.Api/TravelApp.Api.csproj" />
   <Project Path="TravelApp.Application/TravelApp.Application.csproj" />
+  <Project Path="TravelApp.Application.Tests/TravelApp.Application.Tests.csproj" />
   <Project Path="TravelApp.Domain.Tests/TravelApp.Domain.Tests.csproj" />
   <Project Path="TravelApp.Domain/TravelApp.Domain.csproj" />
   <Project Path="TravelApp.Infrastructure/TravelApp.Infrastructure.csproj" />

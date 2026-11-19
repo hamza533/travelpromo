@@ -23,7 +23,12 @@ public sealed record PublishPostCommand(
     string? CaptionOverride,
     bool CreateAd,
     decimal? DailyBudget,
-    DateTime? ScheduledForLocal) : IRequest<PublicationDto>;
+    DateTime? ScheduledForLocal,
+    // Null = follow Settings → WhatsApp (chat link added when chat links are on).
+    bool? IncludeWhatsAppLink = null,
+    // Paid ads only: what the ad is for (default Reach) and its markets (default: the agency's country).
+    AdGoal? AdGoal = null,
+    IReadOnlyList<string>? AdCountries = null) : IRequest<PublicationDto>;
 
 internal sealed class PublishPostValidator : AbstractValidator<PublishPostCommand>
 {
@@ -32,6 +37,9 @@ internal sealed class PublishPostValidator : AbstractValidator<PublishPostComman
         RuleFor(x => x.PostId).NotEmpty();
         RuleFor(x => x.MetaAccountId).NotEmpty();
         RuleFor(x => x.CaptionOverride).MaximumLength(2200);
+        RuleFor(x => x.AdGoal).IsInEnum().When(x => x.AdGoal is not null).WithMessage("Choose what the ad should do.");
+        RuleFor(x => x.AdCountries).Must(c => c is null || c.Count <= 25).WithMessage("An ad can target at most 25 countries.");
+        RuleForEach(x => x.AdCountries).Matches("^[A-Za-z]{2}$").WithMessage("Choose the ad's countries from the list.");
         RuleFor(x => x).Must(x => x.PublishToFacebook || x.PublishToInstagram || x.CreateAd)
             .WithName("publishToFacebook").WithMessage("Choose Facebook, Instagram or a paid ad.");
         RuleFor(x => x.DailyBudget).NotNull().GreaterThan(0).When(x => x.CreateAd)
@@ -43,6 +51,7 @@ internal sealed class PublishPostHandler(
     IApplicationDbContext db,
     ICurrentUser currentUser,
     PublicationDispatcher dispatcher,
+    WhatsApp.WhatsAppLinks whatsAppLinks,
     TimeProvider time) : IRequestHandler<PublishPostCommand, PublicationDto>
 {
     public async Task<PublicationDto> Handle(PublishPostCommand request, CancellationToken cancellationToken)
@@ -74,9 +83,40 @@ internal sealed class PublishPostHandler(
 
         var platforms = (request.PublishToFacebook ? PublishPlatforms.Facebook : PublishPlatforms.None)
                         | (request.PublishToInstagram ? PublishPlatforms.Instagram : PublishPlatforms.None);
+        // Captions are composed per platform now, so what was previewed is what gets posted.
+        var caption = post.ComposeCaption(request.CaptionOverride);
+        string? instagramCaption = null;
+        if (request.IncludeWhatsAppLink != false && post.Format != PostFormat.Story)
+        {
+            var (link, _) = await whatsAppLinks.ForPostAsync(agencyId, post.Id, cancellationToken);
+            if (link is not null)
+            {
+                caption = post.ComposeCaption(request.CaptionOverride, link.FacebookLine);
+                instagramCaption = post.ComposeCaption(request.CaptionOverride, link.InstagramLine);
+            }
+        }
+        // Paid ad: its goal and markets. Chat ads need the feature on and a usable WhatsApp number,
+        // and their text drops the chat-link line (the ad's button opens WhatsApp).
+        var adGoal = request.CreateAd ? request.AdGoal ?? AdGoal.Reach : AdGoal.Reach;
+        string? adCaption = null;
+        if (adGoal == AdGoal.WhatsAppChats)
+        {
+            var chatAdsOn = await db.AgencyWhatsAppSettings.AsNoTracking()
+                .AnyAsync(s => s.AgencyId == agencyId && s.ClickToChatAdsEnabled, cancellationToken);
+            if (!chatAdsOn)
+                throw Invalid(nameof(request.AdGoal), "WhatsApp chat ads are switched off. Turn them on in Settings → WhatsApp.");
+            var (chatLink, reason) = await whatsAppLinks.ForPostAsync(agencyId, post.Id, cancellationToken, requireLinksOn: false);
+            if (chatLink is null) throw Invalid(nameof(request.AdGoal), reason!);
+            adCaption = post.ComposeCaption(request.CaptionOverride);
+        }
+        var adCountries = request.AdCountries is { Count: > 0 } chosen
+            ? chosen
+            : [await db.Agencies.AsNoTracking().Where(a => a.Id == agencyId).Select(a => a.CountryCode).SingleAsync(cancellationToken) ?? "US"];
+
         var publication = Publication.Schedule(
-            agencyId, post.Id, account.Id, platforms, post.ComposeCaption(request.CaptionOverride),
-            request.CreateAd, request.DailyBudget, scheduledForUtc, now);
+            agencyId, post.Id, account.Id, platforms, caption,
+            request.CreateAd, request.DailyBudget, scheduledForUtc, now, instagramCaption,
+            adGoal, request.CreateAd ? adCountries : null, adCaption);
 
         post.Save(now);
         db.Publications.Add(publication);

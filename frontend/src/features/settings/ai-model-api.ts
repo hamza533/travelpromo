@@ -24,6 +24,7 @@ export type AiModelSettings = {
   useForCopy: boolean;
   useForDrafts: boolean;
   useForTagging: boolean;
+  useForChat: boolean;
   lastTestedAt: string | null;
   lastTestOk: boolean | null;
   lastTestMessage: string | null;
@@ -39,6 +40,7 @@ export type SaveAiModelRequest = {
   useForCopy: boolean;
   useForDrafts: boolean;
   useForTagging: boolean;
+  useForChat: boolean;
 };
 
 export type AiModelProbe = { provider: AiProvider; model?: string | null; baseUrl: string | null; apiKey: string | null };

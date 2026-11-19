@@ -22,7 +22,12 @@ public sealed record TourDto(
     DateTimeOffset? LastCampaignAt,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    Guid? FolderId = null);
+    Guid? FolderId = null,
+    string? RefCode = null,
+    IReadOnlyList<string>? Inclusions = null,
+    IReadOnlyList<string>? Exclusions = null,
+    string? Departures = null,
+    string? AssistantNotes = null);
 
 /// <summary>The tour fields shared by create/update (and by campaigns started without a saved tour).</summary>
 public interface ITourDetails
@@ -73,7 +78,7 @@ internal static class TourQueries
 
     public static TourDto ToDto(Tour t, int campaignCount, DateTimeOffset? lastCampaignAt) => new(
         t.Id, t.Title, t.Destination, t.DurationDays, t.PriceFrom, t.Currency, t.PriceBasis, t.Itinerary, t.Highlights, t.TargetAudience,
-        campaignCount, lastCampaignAt, t.CreatedAt, t.UpdatedAt, t.FolderId);
+        campaignCount, lastCampaignAt, t.CreatedAt, t.UpdatedAt, t.FolderId, t.RefCode, t.Inclusions, t.Exclusions, t.Departures, t.AssistantNotes);
 }
 
 // ── Queries ───────────────────────────────────────────────────────────────────
@@ -112,7 +117,10 @@ internal sealed class GetTourHandler(IApplicationDbContext db, ICurrentUser curr
 
 public sealed record CreateTourCommand(
     string Title, string Destination, int DurationDays, decimal PriceFrom, string Currency, string Itinerary,
-    IReadOnlyList<string>? Highlights, string? TargetAudience, PriceBasis? PriceBasis = null) : IRequest<TourDto>, ITourDetails;
+    IReadOnlyList<string>? Highlights, string? TargetAudience, PriceBasis? PriceBasis = null,
+    // For the WhatsApp assistant; null = not sent (an update keeps what was saved).
+    IReadOnlyList<string>? Inclusions = null, IReadOnlyList<string>? Exclusions = null, string? Departures = null, string? AssistantNotes = null)
+    : IRequest<TourDto>, ITourDetails;
 
 internal sealed class CreateTourValidator : AbstractValidator<CreateTourCommand>
 {
@@ -125,6 +133,7 @@ internal sealed class CreateTourHandler(IApplicationDbContext db, ICurrentUser c
     {
         var tour = Tour.Create(currentUser.AgencyId, r.Title, r.Destination, r.DurationDays, r.PriceFrom, r.Currency, r.Itinerary,
             r.Highlights ?? [], r.TargetAudience, time.GetUtcNow(), r.PriceBasis ?? PriceBasis.PerPerson);
+        tour.UpdateAssistantDetails(r.Inclusions, r.Exclusions, r.Departures, r.AssistantNotes, time.GetUtcNow());
         db.Tours.Add(tour);
         await db.SaveChangesAsync(cancellationToken);
         return TourQueries.ToDto(tour, 0, null);
@@ -133,7 +142,10 @@ internal sealed class CreateTourHandler(IApplicationDbContext db, ICurrentUser c
 
 public sealed record UpdateTourCommand(
     Guid TourId, string Title, string Destination, int DurationDays, decimal PriceFrom, string Currency, string Itinerary,
-    IReadOnlyList<string>? Highlights, string? TargetAudience, PriceBasis? PriceBasis = null) : IRequest<TourDto>, ITourDetails;
+    IReadOnlyList<string>? Highlights, string? TargetAudience, PriceBasis? PriceBasis = null,
+    // For the WhatsApp assistant; null = not sent (an update keeps what was saved).
+    IReadOnlyList<string>? Inclusions = null, IReadOnlyList<string>? Exclusions = null, string? Departures = null, string? AssistantNotes = null)
+    : IRequest<TourDto>, ITourDetails;
 
 internal sealed class UpdateTourValidator : AbstractValidator<UpdateTourCommand>
 {
@@ -149,6 +161,8 @@ internal sealed class UpdateTourHandler(IApplicationDbContext db, ICurrentUser c
             ?? throw new NotFoundException(nameof(Tour), r.TourId);
         // Campaigns keep their own copy of the details, so existing drafts are unaffected.
         tour.Update(r.Title, r.Destination, r.DurationDays, r.PriceFrom, r.Currency, r.Itinerary, r.Highlights ?? [], r.TargetAudience, time.GetUtcNow(), r.PriceBasis ?? tour.PriceBasis);
+        if (r.Inclusions is not null || r.Exclusions is not null || r.Departures is not null || r.AssistantNotes is not null)
+            tour.UpdateAssistantDetails(r.Inclusions ?? tour.Inclusions, r.Exclusions ?? tour.Exclusions, r.Departures ?? tour.Departures, r.AssistantNotes ?? tour.AssistantNotes, time.GetUtcNow());
         await db.SaveChangesAsync(cancellationToken);
         return await sender.Send(new GetTourQuery(tour.Id), cancellationToken);
     }

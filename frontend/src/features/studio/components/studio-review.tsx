@@ -52,6 +52,7 @@ import type { PostFormat } from '@/features/library/types';
 import { usePermissions } from '@/features/team/api';
 import { formatTourPrice } from '@/features/tours/types';
 import { ALL_FORMATS, FormatTabs, Pane, SourcingPane, StudioFrame } from './studio-panes';
+import { ShareToStatusButton, WhatsAppLinkButton } from '@/features/whatsapp/components/whatsapp-buttons';
 
 /** The creative studio for one campaign: pick a draft, preview it, polish the copy, save or publish. */
 export function StudioReview() {
@@ -462,6 +463,10 @@ function Inspector({
             <Layers className="size-4" /> {busy === 'all' ? 'Saving…' : `Save all ${drafts.length}`}
           </Button>
         )}
+        <div className="flex flex-wrap gap-2 [&>button]:flex-1">
+          <WhatsAppLinkButton kind="posts" id={post.id} size="sm" />
+          <ShareToStatusButton post={post} size="sm" />
+        </div>
       </div>
     </>
   );

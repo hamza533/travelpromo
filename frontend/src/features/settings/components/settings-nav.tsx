@@ -1,6 +1,6 @@
 'use client';
 
-import { BrainCircuit, Building2, Palette, SlidersHorizontal, Sparkles, UserRound, Users } from 'lucide-react';
+import { BrainCircuit, Building2, MessageCircle, Palette, SlidersHorizontal, Sparkles, UserRound, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense } from 'react';
@@ -14,6 +14,7 @@ const SECTIONS: { href: string; label: string; icon: typeof Building2; tone: Ton
   { href: '/settings/preferences', label: 'Preferences', icon: SlidersHorizontal, tone: 'violet' },
   { href: '/settings/samples', label: 'Sample posts', icon: Sparkles, tone: 'amber' },
   { href: '/settings/ai-model', label: 'AI model', icon: BrainCircuit, tone: 'coral' },
+  { href: '/settings/whatsapp', label: 'WhatsApp', icon: MessageCircle, tone: 'emerald' },
   { href: '/settings/team', label: 'Team', icon: Users, tone: 'orange' },
   { href: '/settings/account', label: 'Account', icon: UserRound, tone: 'sky' },
 ];

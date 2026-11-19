@@ -28,6 +28,8 @@ async function forward(request: Request, ctx: RouteContext<'/api/backend/[...pat
         ...(hasBody ? { 'Content-Type': request.headers.get('content-type') ?? 'application/json' } : {}),
         // Lets the API reject an oversized upload before reading it.
         ...(hasBody && length ? { 'Content-Length': length } : {}),
+        // Audio/video players ask for byte ranges to seek (private files such as WhatsApp voice notes).
+        ...(request.headers.get('range') ? { Range: request.headers.get('range')! } : {}),
       },
       // Streamed byte-for-byte: media uploads can be hundreds of MB, so never buffer them here.
       body: hasBody ? request.body : undefined,
@@ -41,6 +43,17 @@ async function forward(request: Request, ctx: RouteContext<'/api/backend/[...pat
 
   // Expired/invalid token: drop the session so the next navigation goes to /login.
   if (response.status === 401) await clearSession();
+
+  // Files (customer photos, voice notes) pass through as bytes, never decoded as text.
+  const type = response.headers.get('content-type') ?? '';
+  if (response.ok && type && !type.includes('json') && !type.startsWith('text/')) {
+    const headers = new Headers({ 'Content-Type': type, 'Cache-Control': 'private, no-store' });
+    for (const name of ['content-length', 'content-range', 'accept-ranges']) {
+      const value = response.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    return new Response(response.body, { status: response.status, headers });
+  }
 
   const body = response.status === 204 ? null : await response.text();
   return new Response(body || null, {

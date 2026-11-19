@@ -132,7 +132,16 @@ public sealed record PublishWorkflowRequest(
     bool PublishToFacebook,
     bool PublishToInstagram,
     bool CreateAd,
-    decimal? DailyBudget);
+    decimal? DailyBudget,
+    // Instagram's text when it differs from Caption (WhatsApp number as plain text); null = same.
+    string? InstagramCaption = null,
+    // Paid ad: goal ("Reach" | "WhatsAppChats"), markets, and for chat ads the ad text without the
+    // link line, the greeting and the message the customer's chat opens with.
+    string AdGoal = "Reach",
+    IReadOnlyList<string>? AdCountries = null,
+    string? AdCaption = null,
+    string? AdGreeting = null,
+    string? AdPrefilledMessage = null);
 
 /// <summary>Free-text notes → structured tour details (synchronous; the user is waiting).</summary>
 public sealed record TourDraftWorkflowRequest(string Prompt, string Language, string DefaultCurrency, Guid? AgencyId = null, bool UseOwnModel = false);

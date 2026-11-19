@@ -1,6 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useQuery } from '@tanstack/react-query';
 import { CalendarClock, Send } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect } from 'react';
@@ -20,6 +21,8 @@ import { cn } from '@/lib/utils';
 import { defaultScheduleValue, formatInZone, toLocalInputValue } from '@/lib/time-zone';
 import { isExpired, useMetaAccounts } from '@/features/meta-integrations/api';
 import { useSettings } from '@/features/settings/api';
+import { fetchWhatsAppLink, useWhatsAppSettings } from '@/features/whatsapp/api';
+import { countryOptions } from '@/features/whatsapp/countries';
 import { usePublishPost } from '../api';
 import { FORMAT_LABELS, type Post } from '../types';
 
@@ -30,6 +33,9 @@ const schema = z
     publishToInstagram: z.boolean(),
     caption: z.string().trim().max(2200, 'Instagram captions are limited to 2200 characters.'),
     createAd: z.boolean(),
+    includeWhatsAppLink: z.boolean(),
+    adGoal: z.enum(['Reach', 'WhatsAppChats']),
+    adCountry: z.string(),
     dailyBudget: z.number({ error: 'Enter a number.' }).positive('Must be above 0.').optional(),
     when: z.enum(['now', 'later']),
     scheduledForLocal: z.string(),
@@ -39,7 +45,7 @@ const schema = z
   .refine((v) => v.when === 'now' || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v.scheduledForLocal), { path: ['scheduledForLocal'], message: 'Pick a date and time.' });
 
 type Values = z.infer<typeof schema>;
-const FIELDS = ['metaAccountId', 'publishToFacebook', 'publishToInstagram', 'dailyBudget', 'scheduledForLocal'] as const;
+const FIELDS = ['metaAccountId', 'publishToFacebook', 'publishToInstagram', 'dailyBudget', 'scheduledForLocal', 'adGoal'] as const;
 
 type Props = {
   post: Post | null;
@@ -51,7 +57,9 @@ type Props = {
 /** Publish a post now or schedule it, to one Page's Facebook and/or Instagram (+ optional paused ad). */
 export function PublishDialog({ post, onClose, initialScheduleLocal = null }: Props) {
   const accounts = useMetaAccounts();
-  const timeZone = useSettings().data?.preferences.timeZone ?? 'UTC';
+  const agencySettings = useSettings().data;
+  const timeZone = agencySettings?.preferences.timeZone ?? 'UTC';
+  const agencyCountry = agencySettings?.profile.countryCode ?? null;
   const publish = usePublishPost(post?.id ?? '');
   const usable = accounts.data?.filter((a) => !isExpired(a)) ?? [];
   const isStory = post?.format === 'Story';
@@ -60,11 +68,20 @@ export function PublishDialog({ post, onClose, initialScheduleLocal = null }: Pr
     resolver: zodResolver(schema),
     defaultValues: {
       metaAccountId: '', publishToFacebook: true, publishToInstagram: true, caption: '',
-      createAd: false, dailyBudget: undefined, when: 'now', scheduledForLocal: '',
+      createAd: false, includeWhatsAppLink: true, adGoal: 'Reach', adCountry: '', dailyBudget: undefined, when: 'now', scheduledForLocal: '',
     },
   });
   const { errors } = form.formState;
-  const [metaAccountId, createAd, when] = useWatch({ control: form.control, name: ['metaAccountId', 'createAd', 'when'] });
+  const [metaAccountId, createAd, when, includeWhatsAppLink, adGoal] = useWatch({ control: form.control, name: ['metaAccountId', 'createAd', 'when', 'includeWhatsAppLink', 'adGoal'] });
+  // The chat link this post would get (only asked for while chat links are on).
+  const whatsApp = useWhatsAppSettings().data;
+  const linksOn = whatsApp?.linksEnabled ?? false;
+  const chatAdsOn = whatsApp?.clickToChatAdsEnabled ?? false;
+  const whatsAppLink = useQuery({
+    queryKey: ['whatsapp-link', 'posts', post?.id],
+    queryFn: () => fetchWhatsAppLink('posts', post!.id),
+    enabled: !!post && !isStory && linksOn,
+  });
   const account = usable.find((a) => a.id === metaAccountId);
 
   // Re-seed whenever the dialog opens for a (different) post.
@@ -77,6 +94,9 @@ export function PublishDialog({ post, onClose, initialScheduleLocal = null }: Pr
       publishToInstagram: Boolean(only?.instagramBusinessAccountId ?? true),
       caption: post.caption,
       createAd: false,
+      includeWhatsAppLink: true,
+      adGoal: 'Reach',
+      adCountry: agencyCountry ?? '',
       dailyBudget: undefined,
       when: initialScheduleLocal ? 'later' : 'now',
       scheduledForLocal: initialScheduleLocal ?? defaultScheduleValue(timeZone),
@@ -100,6 +120,9 @@ export function PublishDialog({ post, onClose, initialScheduleLocal = null }: Pr
         captionOverride: values.caption === post.caption ? null : values.caption,
         createAd: values.createAd,
         dailyBudget: values.createAd ? (values.dailyBudget ?? null) : null,
+        includeWhatsAppLink: whatsAppLink.data?.available ? values.includeWhatsAppLink : undefined,
+        adGoal: values.createAd ? values.adGoal : undefined,
+        adCountries: values.createAd && values.adCountry ? [values.adCountry] : undefined,
         scheduledForLocal: values.when === 'later' ? values.scheduledForLocal : null,
       },
       {
@@ -115,7 +138,7 @@ export function PublishDialog({ post, onClose, initialScheduleLocal = null }: Pr
     );
   });
 
-  const checkbox = (name: 'publishToFacebook' | 'publishToInstagram' | 'createAd', label: string, disabled = false) => (
+  const checkbox = (name: 'publishToFacebook' | 'publishToInstagram' | 'createAd' | 'includeWhatsAppLink', label: string, disabled = false) => (
     <Field orientation="horizontal">
       <Controller
         control={form.control}
@@ -201,6 +224,33 @@ export function PublishDialog({ post, onClose, initialScheduleLocal = null }: Pr
                 </Field>
               )}
 
+              {createAd && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {chatAdsOn && (
+                    <Field data-invalid={!!errors.adGoal}>
+                      <FieldLabel htmlFor="adGoal">Ad goal</FieldLabel>
+                      <NativeSelect id="adGoal" aria-invalid={!!errors.adGoal} {...form.register('adGoal')}>
+                        <option value="Reach">Reach more people</option>
+                        <option value="WhatsAppChats">Get WhatsApp chats</option>
+                      </NativeSelect>
+                      {adGoal === 'WhatsAppChats' && (
+                        <FieldDescription>The ad’s button opens a WhatsApp chat with you about this tour.</FieldDescription>
+                      )}
+                      <FieldError errors={[errors.adGoal]} />
+                    </Field>
+                  )}
+                  <Field>
+                    <FieldLabel htmlFor="adCountry">Show the ad in</FieldLabel>
+                    <NativeSelect id="adCountry" {...form.register('adCountry')}>
+                      {!agencyCountry && <option value="">United States (set your country in Agency profile)</option>}
+                      {countryOptions().map(([code, name]) => (
+                        <option key={code} value={code}>{name}</option>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                </div>
+              )}
+
               {!isStory && (
                 <Field data-invalid={!!errors.caption}>
                   <FieldLabel htmlFor="caption">Caption</FieldLabel>
@@ -208,6 +258,18 @@ export function PublishDialog({ post, onClose, initialScheduleLocal = null }: Pr
                   <FieldDescription>Hashtags from the post are appended automatically.</FieldDescription>
                   <FieldError errors={[errors.caption]} />
                 </Field>
+              )}
+
+              {!isStory && whatsAppLink.data?.available && (
+                <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-900 dark:bg-emerald-950/20">
+                  {checkbox('includeWhatsAppLink', 'Add a WhatsApp chat link')}
+                  {includeWhatsAppLink && (
+                    <p className="text-xs text-muted-foreground">
+                      Facebook gets a tap-to-chat link; Instagram gets your number as text, because Instagram captions don’t open links.
+                      The chat opens with: “{whatsAppLink.data.message}”
+                    </p>
+                  )}
+                </div>
               )}
 
               <fieldset className="space-y-3">

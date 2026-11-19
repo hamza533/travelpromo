@@ -60,6 +60,12 @@ internal sealed class LocalDiskMediaStorage(IOptions<MediaOptions> options) : IM
         return Task.FromResult(info.Exists ? info.Length : (long?)null);
     }
 
+    public Stream? OpenRead(string relativePath)
+    {
+        var fullPath = ToFullPath(relativePath);
+        return File.Exists(fullPath) ? new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true) : null;
+    }
+
     public string GetPublicUrl(string relativePath) =>
         new Uri(options.Value.PublicBaseUrl, $"/media/{relativePath}").ToString();
 

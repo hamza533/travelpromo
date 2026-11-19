@@ -38,6 +38,11 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
     public DbSet<InsightsSyncState> InsightsSyncStates => Set<InsightsSyncState>();
     public DbSet<AiVideoUsage> AiVideoUsages => Set<AiVideoUsage>();
     public DbSet<AgencyAiSettings> AgencyAiSettings => Set<AgencyAiSettings>();
+    public DbSet<AgencyWhatsAppSettings> AgencyWhatsAppSettings => Set<AgencyWhatsAppSettings>();
+    public DbSet<TravelApp.Domain.WhatsApp.WhatsAppAccount> WhatsAppAccounts => Set<TravelApp.Domain.WhatsApp.WhatsAppAccount>();
+    public DbSet<TravelApp.Domain.WhatsApp.WhatsAppConversation> WhatsAppConversations => Set<TravelApp.Domain.WhatsApp.WhatsAppConversation>();
+    public DbSet<TravelApp.Domain.WhatsApp.WhatsAppMessage> WhatsAppMessages => Set<TravelApp.Domain.WhatsApp.WhatsAppMessage>();
+    public DbSet<TravelApp.Domain.WhatsApp.WhatsAppTemplate> WhatsAppTemplates => Set<TravelApp.Domain.WhatsApp.WhatsAppTemplate>();
 
     public void DiscardChanges() => ChangeTracker.Clear();
 

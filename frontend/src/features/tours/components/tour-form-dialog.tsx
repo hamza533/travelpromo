@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Save } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { NativeSelect } from '@/components/native-select';
@@ -31,12 +31,28 @@ const toValues = (tour: Tour | null, currency: string): CampaignFormValues => ({
   targetAudience: tour?.targetAudience ?? '',
 });
 
+const extraOf = (tour: Tour | null) => ({
+  inclusions: tour?.inclusions?.join('\n') ?? '',
+  exclusions: tour?.exclusions?.join('\n') ?? '',
+  departures: tour?.departures ?? '',
+  assistantNotes: tour?.assistantNotes ?? '',
+});
+
 /** Create (tour = null) or edit a catalog tour. */
 export function TourFormDialog({ open, tour, onClose }: { open: boolean; tour: Tour | null; onClose: () => void }) {
   const save = useSaveTour();
   const defaultCurrency = useSettings().data?.preferences.defaultCurrency ?? 'USD';
   const form = useForm<CampaignFormValues>({ resolver: zodResolver(campaignSchema), defaultValues: toValues(tour, defaultCurrency) });
   const { errors } = form.formState;
+  // Assistant details live beside the shared tour/campaign form (campaigns don't have them).
+  const [extra, setExtra] = useState(() => extraOf(tour));
+  // Re-seed when the dialog opens for a (different) tour, during render rather than in an effect.
+  const seedKey = `${open}-${tour?.id ?? "new"}`;
+  const [seededFor, setSeededFor] = useState(seedKey);
+  if (seededFor !== seedKey) {
+    setSeededFor(seedKey);
+    setExtra(extraOf(tour));
+  }
 
   useEffect(() => {
     if (open) {
@@ -50,7 +66,15 @@ export function TourFormDialog({ open, tour, onClose }: { open: boolean; tour: T
     save.mutate(
       {
         id: tour?.id,
-        body: { ...values, highlights: splitLines(values.highlights), targetAudience: values.targetAudience || null },
+        body: {
+          ...values,
+          highlights: splitLines(values.highlights),
+          targetAudience: values.targetAudience || null,
+          inclusions: splitLines(extra.inclusions),
+          exclusions: splitLines(extra.exclusions),
+          departures: extra.departures.trim(),
+          assistantNotes: extra.assistantNotes.trim(),
+        },
       },
       {
         onSuccess: () => {
@@ -125,6 +149,34 @@ export function TourFormDialog({ open, tour, onClose }: { open: boolean; tour: T
               <FieldLabel htmlFor="tour-audience">Target audience (optional)</FieldLabel>
               <Input id="tour-audience" placeholder="Couples aged 25-40" {...form.register('targetAudience')} />
             </Field>
+            <details className="rounded-xl border bg-violet-50/40 p-3 dark:bg-violet-950/10" open={!!(extra.inclusions || extra.exclusions || extra.departures || extra.assistantNotes)}>
+              <summary className="cursor-pointer text-sm font-medium text-violet-900 dark:text-violet-200">For the WhatsApp assistant (optional)</summary>
+              <FieldDescription className="mt-1">The assistant only quotes what you write here and in the tour above.</FieldDescription>
+              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="tour-inclusions">Included</FieldLabel>
+                  <Textarea id="tour-inclusions" rows={3} placeholder={'Hotel stays\nBreakfast and dinner\n4x4 transport'} value={extra.inclusions}
+                    onChange={(e) => setExtra({ ...extra, inclusions: e.target.value })} />
+                  <FieldDescription>One per line.</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="tour-exclusions">Not included</FieldLabel>
+                  <Textarea id="tour-exclusions" rows={3} placeholder={'Flights\nLunch\nPersonal expenses'} value={extra.exclusions}
+                    onChange={(e) => setExtra({ ...extra, exclusions: e.target.value })} />
+                  <FieldDescription>One per line.</FieldDescription>
+                </Field>
+              </div>
+              <Field className="mt-4">
+                <FieldLabel htmlFor="tour-departures">Departures</FieldLabel>
+                <Input id="tour-departures" placeholder="Every Friday from Islamabad; 5 June, 12 June" value={extra.departures}
+                  onChange={(e) => setExtra({ ...extra, departures: e.target.value })} />
+              </Field>
+              <Field className="mt-4">
+                <FieldLabel htmlFor="tour-assistant-notes">Anything else it should know</FieldLabel>
+                <Textarea id="tour-assistant-notes" rows={3} placeholder="Child price 50% (5–10 years). Warm clothes needed even in June." value={extra.assistantNotes}
+                  onChange={(e) => setExtra({ ...extra, assistantNotes: e.target.value })} />
+              </Field>
+            </details>
             {save.isError && !Object.keys(errors).length && (
               <Alert variant="destructive">
                 <AlertDescription>{errorMessage(save.error)}</AlertDescription>

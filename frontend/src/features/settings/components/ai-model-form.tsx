@@ -51,7 +51,7 @@ function Editor({ saved, isOwner }: { saved: AiModelSettings; isOwner: boolean }
   const [model, setModel] = useState(saved.model ?? '');
   const [baseUrl, setBaseUrl] = useState(saved.baseUrl ?? '');
   const [apiKey, setApiKey] = useState('');
-  const [jobs, setJobs] = useState({ useForCopy: saved.usingOwnModel ? saved.useForCopy : true, useForDrafts: saved.usingOwnModel ? saved.useForDrafts : true, useForTagging: saved.useForTagging });
+  const [jobs, setJobs] = useState({ useForCopy: saved.usingOwnModel ? saved.useForCopy : true, useForDrafts: saved.usingOwnModel ? saved.useForDrafts : true, useForTagging: saved.useForTagging, useForChat: saved.useForChat });
   const [loaded, setLoaded] = useState<string[] | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -257,6 +257,8 @@ function Editor({ saved, isOwner }: { saved: AiModelSettings; isOwner: boolean }
                 title="Tour drafts" text="Turning your notes into a filled tour form." />
               <JobToggle id="job-tagging" checked={jobs.useForTagging} disabled={disabled || !info.understandsImages} onChange={(v) => setJobs((j) => ({ ...j, useForTagging: v }))}
                 title="Photo and video tagging" text={info.understandsImages ? 'Describing your uploads so the best shots are picked. Needs a model that can see images.' : 'This provider’s models can’t look at photos.'} />
+              <JobToggle id="job-chat" checked={jobs.useForChat} disabled={disabled} onChange={(v) => setJobs((j) => ({ ...j, useForChat: v }))}
+                title="WhatsApp chats" text="The assistant that answers customers in your WhatsApp inbox (voice notes are always written out by the built-in AI)." />
               {fieldErrors.useForCopy && <p className="text-sm text-destructive">{fieldErrors.useForCopy}</p>}
               <p className="flex items-start gap-1.5 rounded-lg bg-muted/60 p-2.5 text-xs text-muted-foreground">
                 <Eye className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />

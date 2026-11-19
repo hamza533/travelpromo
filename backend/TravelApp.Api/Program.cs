@@ -55,6 +55,8 @@ var api = app.MapGroup("/api");
 api.MapAuthEndpoints();
 api.MapBrandKitEndpoints();
 api.MapSettingsEndpoints();
+api.MapWhatsAppEndpoints();
+api.MapWhatsAppInboxEndpoints();
 api.MapAccountEndpoints();
 api.MapCampaignEndpoints();
 api.MapPostEndpoints();

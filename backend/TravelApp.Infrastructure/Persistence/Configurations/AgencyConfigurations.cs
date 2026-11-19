@@ -24,6 +24,7 @@ internal sealed class AgencyConfiguration : IEntityTypeConfiguration<Agency>
         b.Property(x => x.Website).HasMaxLength(200);
         b.Property(x => x.Email).HasMaxLength(256);
         b.Property(x => x.City).HasMaxLength(100);
+        b.Property(x => x.CountryCode).HasMaxLength(2);
 
         // Preferences live in the Agencies row (table splitting). Column defaults backfill existing agencies.
         b.OwnsOne(x => x.Preferences, p =>
@@ -176,6 +177,29 @@ internal sealed class MetaAccountConfiguration : IEntityTypeConfiguration<MetaAc
         b.Property(x => x.RevokedReason).HasMaxLength(300);
         b.HasIndex(x => x.FacebookUserId);
         b.HasIndex(x => new { x.AgencyId, x.FacebookPageId }).IsUnique();
+        b.HasOne<Agency>().WithMany().HasForeignKey(x => x.AgencyId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class AgencyWhatsAppSettingsConfiguration : IEntityTypeConfiguration<AgencyWhatsAppSettings>
+{
+    public void Configure(EntityTypeBuilder<AgencyWhatsAppSettings> b)
+    {
+        b.ToTable("AgencyWhatsAppSettings");
+        b.Property(x => x.Id).ValueGeneratedNever();
+        b.Property(x => x.LinkMessageTemplate).HasMaxLength(TravelApp.Domain.WhatsApp.WhatsAppLink.MaxTemplateLength).IsRequired();
+        b.Property(x => x.AdGreeting).HasMaxLength(AgencyWhatsAppSettings.MaxGreetingLength);
+        b.Property(x => x.AssistantMode).HasConversion<string>().HasMaxLength(10).HasDefaultValue(AssistantMode.Off);
+        b.Property(x => x.VoiceNotesEnabled).HasDefaultValue(true);
+        b.Property(x => x.KnowledgeText).HasMaxLength(AgencyWhatsAppSettings.MaxKnowledgeLength);
+        b.Property(x => x.HandoverMessage).HasMaxLength(AgencyWhatsAppSettings.MaxMessageLength);
+        b.Property(x => x.AfterHoursMessage).HasMaxLength(AgencyWhatsAppSettings.MaxMessageLength);
+        b.Property(x => x.MaxAiRepliesBeforeHandover).HasDefaultValue(8);
+        b.Property(x => x.NotifyByEmailOnHandover).HasDefaultValue(true);
+        b.Property(x => x.OpenDays).HasDefaultValue(0b0111_1111);
+        b.Property(x => x.FollowUpsEnabled).HasDefaultValue(false);
+        b.Property(x => x.Version).IsRowVersion();
+        b.HasIndex(x => x.AgencyId).IsUnique();
         b.HasOne<Agency>().WithMany().HasForeignKey(x => x.AgencyId).OnDelete(DeleteBehavior.Cascade);
     }
 }

@@ -134,10 +134,12 @@ public sealed class Post : Entity
     }
 
     /// <summary>Caption followed by hashtags, as posted to Meta. Stories carry no caption.</summary>
-    public string ComposeCaption(string? captionOverride = null)
+    /// <param name="contactLine">Optional line (e.g. the WhatsApp chat link) placed between the caption and the hashtags.</param>
+    public string ComposeCaption(string? captionOverride = null, string? contactLine = null)
     {
         if (Format == PostFormat.Story) return string.Empty;
         var caption = string.IsNullOrWhiteSpace(captionOverride) ? Caption : captionOverride.Trim();
+        if (!string.IsNullOrWhiteSpace(contactLine)) caption = $"{caption}\n\n{contactLine.Trim()}";
         return Hashtags.Count == 0 ? caption : $"{caption}\n\n{string.Join(' ', Hashtags.Select(t => $"#{t}"))}";
     }
 

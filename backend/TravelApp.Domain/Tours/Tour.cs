@@ -22,6 +22,47 @@ public sealed class Tour : Entity
     public List<string> Highlights { get; private set; } = [];
     public string? TargetAudience { get; private set; }
 
+    /// <summary>
+    /// Short code ("T4A21C") carried in WhatsApp chat links, so an incoming chat can be matched to
+    /// the tour it's about. Derived from the id (md5, first 5 hex), the same way the migration
+    /// backfilled existing tours; unique per agency.
+    /// </summary>
+    public string RefCode { get; private set; } = null!;
+
+    // Details the WhatsApp assistant may quote (all optional).
+    public List<string> Inclusions { get; private set; } = [];
+    public List<string> Exclusions { get; private set; } = [];
+    /// <summary>Free text, e.g. "Every Friday from Islamabad; 5 June, 12 June".</summary>
+    public string? Departures { get; private set; }
+    /// <summary>Anything else the assistant should know (pickup points, what to pack, child prices…).</summary>
+    public string? AssistantNotes { get; private set; }
+
+    public const int MaxListItems = 20;
+    public const int MaxListItemLength = 200;
+    public const int MaxDeparturesLength = 1000;
+    public const int MaxAssistantNotesLength = 4000;
+
+    public void UpdateAssistantDetails(IEnumerable<string>? inclusions, IEnumerable<string>? exclusions, string? departures, string? notes, DateTimeOffset now)
+    {
+        List<string> List(IEnumerable<string>? items, string what)
+        {
+            var clean = (items ?? []).Select(i => i.Trim()).Where(i => i.Length > 0).Distinct().ToList();
+            if (clean.Count > MaxListItems) throw new DomainException($"At most {MaxListItems} {what}.");
+            if (clean.Any(i => i.Length > MaxListItemLength)) throw new DomainException($"Keep each of the {what} under {MaxListItemLength} characters.");
+            return clean;
+        }
+
+        var d = string.IsNullOrWhiteSpace(departures) ? null : departures.Trim();
+        var n = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+        if (d is { Length: > MaxDeparturesLength }) throw new DomainException("Keep the departures under 1,000 characters.");
+        if (n is { Length: > MaxAssistantNotesLength }) throw new DomainException("Keep the notes for the assistant under 4,000 characters.");
+        Inclusions = List(inclusions, "inclusions");
+        Exclusions = List(exclusions, "exclusions");
+        Departures = d;
+        AssistantNotes = n;
+        UpdatedAt = now;
+    }
+
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
@@ -48,8 +89,16 @@ public sealed class Tour : Entity
         PriceBasis priceBasis = PriceBasis.PerPerson)
     {
         var tour = new Tour { AgencyId = agencyId, CreatedAt = now };
+        tour.RefCode = RefCodeFor(tour.Id);
         tour.Update(title, destination, durationDays, priceFrom, currency, itinerary, highlights, targetAudience, now, priceBasis);
         return tour;
+    }
+
+    /// <summary>"T" + the first 5 hex digits of md5(id as lowercase text) — matches PostgreSQL's md5("Id"::text).</summary>
+    public static string RefCodeFor(Guid id)
+    {
+        var hash = System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(id.ToString("D")));
+        return "T" + Convert.ToHexString(hash)[..5];
     }
 
     public void Update(

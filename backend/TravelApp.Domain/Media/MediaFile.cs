@@ -11,6 +11,8 @@ public enum MediaKind
     Music,
     /// <summary>An example post that guides the AI's style.</summary>
     Sample,
+    /// <summary>A photo or voice note a customer sent on WhatsApp.</summary>
+    WhatsApp,
 }
 
 /// <summary>

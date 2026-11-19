@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TravelPromo styleframes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Tokens lifted from frontend/src/app/globals.css (light theme). */
+  :root {
+    --bg: oklch(0.985 0.004 180);
+    --fg: oklch(0.2 0.02 230);
+    --muted: oklch(0.5 0.02 230);
+    --card: oklch(1 0 0);
+    --border: oklch(0.91 0.01 210);
+    --teal: oklch(0.56 0.11 185);
+    --teal-soft: oklch(0.955 0.02 185);
+    --teal-ink: oklch(0.36 0.07 190);
+    --coral: oklch(0.665 0.18 35);
+    --coral-soft: oklch(0.94 0.04 35);
+    --coral-deep: oklch(0.585 0.18 33);
+    --radius: 12px;
+    --shadow: 0 2px 6px oklch(0.2 0.02 230 / 0.06), 0 30px 80px -20px oklch(0.2 0.02 230 / 0.28);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #222; font-family: Geist, system-ui, sans-serif; color: var(--fg); }
+  .frame { width: 1920px; height: 1080px; position: relative; overflow: hidden; background: var(--bg); margin-bottom: 40px; }
+  .bleed { position: absolute; inset: 0; background-size: cover; background-position: center; }
+  .shot { position: absolute; background-image: url(../capture/precheck/studio.png); background-size: 1920px auto; background-repeat: no-repeat;
+          border-radius: var(--radius); box-shadow: var(--shadow); border: 1px solid var(--border); }
+  .post { position: absolute; width: 300px; height: 533px; border-radius: 26px; background-size: cover; background-position: center;
+          box-shadow: 0 30px 70px -18px oklch(0.15 0.03 230 / 0.55); border: 6px solid white; }
+  .mono { font-family: 'Geist Mono', monospace; letter-spacing: 0.14em; text-transform: uppercase; font-size: 18px; font-weight: 500; }
+  .wordmark { font-weight: 650; letter-spacing: -0.02em; }
+  .wordmark b { color: var(--coral); font-weight: 650; }
+  .logo { width: var(--s); height: var(--s); flex: none; display: flex; align-items: center; justify-content: center; border-radius: calc(var(--s) * 0.467);
+          background: linear-gradient(to bottom right, oklch(0.704 0.14 182.5), var(--coral)); box-shadow: 0 2px 8px oklch(0.704 0.14 182.5 / 0.3); }
+  .logo svg { width: 56%; height: 56%; transform: rotate(-12deg); }
+  .label { position: absolute; left: 24px; top: 24px; color: #fff; background: #000a; padding: 6px 12px; border-radius: 6px; font: 500 16px 'Geist Mono'; z-index: 50; }
+
+  /* ---------- A: Golden Hour Studio ---------- */
+  .a1 .bleed { background-image: url(assets/photo-713a5af5b93d4249acaca46f13402115.jpg); background-position: center 62%; }
+  .a1 .shade { position: absolute; inset: 0; background:
+      radial-gradient(120% 90% at 100% 0%, oklch(0.75 0.15 45 / 0.38), transparent 55%),
+      linear-gradient(90deg, oklch(0.18 0.03 230 / 0.78) 0%, oklch(0.18 0.03 230 / 0.35) 50%, transparent 75%); }
+  .a1 h1 { position: absolute; left: 140px; top: 290px; width: 1000px; color: white; font-size: 96px; line-height: 1.02; font-weight: 650; letter-spacing: -0.035em; }
+  .a1 h1 em { font-style: normal; color: oklch(0.82 0.12 45); }
+  .a1 .sub { position: absolute; left: 144px; top: 640px; color: oklch(0.95 0.01 210 / 0.9); font-size: 30px; width: 760px; line-height: 1.4; }
+  .a1 .chip { position: absolute; left: 140px; top: 120px; display: flex; gap: 14px; align-items: center; padding: 12px 22px 12px 12px; border-radius: 999px;
+              background: oklch(1 0 0 / 0.16); backdrop-filter: blur(14px); border: 1px solid oklch(1 0 0 / 0.3); color: white; font-size: 28px; }
+  .a1 .post.p1 { left: 1180px; top: 250px; transform: rotate(-6deg); }
+  .a1 .post.p2 { left: 1440px; top: 190px; transform: rotate(4deg); }
+
+  .a2 { background: linear-gradient(180deg, var(--bg), oklch(0.965 0.012 190)); }
+  .a2 .glow { position: absolute; right: -300px; top: -200px; width: 1100px; height: 1100px; border-radius: 50%;
+              background: radial-gradient(circle, oklch(0.8 0.14 45 / 0.45), transparent 62%); }
+  .a2 .stage { position: absolute; left: 120px; top: 70px; width: 1680px; height: 820px; perspective: 2200px; }
+  .a2 .shot { left: 0; top: 0; width: 1290px; height: 830px; background-position: -470px -100px; transform: rotateY(9deg) rotateX(2deg); transform-origin: left center; }
+  .a2 .post { left: 1290px; top: 90px; transform: rotate(3deg) scale(1.12); }
+  .a2 .cap { position: absolute; left: 120px; bottom: 70px; display: flex; gap: 22px; align-items: baseline; }
+  .a2 .cap .mono { color: var(--coral-deep); }
+  .a2 .cap p { font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+  .a2 .cap p span { color: var(--muted); font-weight: 500; }
+  .a2 .badge { position: absolute; left: 1210px; top: 640px; background: white; border: 1px solid var(--border); border-radius: 999px; padding: 12px 22px;
+               box-shadow: var(--shadow); font-size: 24px; display: flex; gap: 12px; align-items: center; font-weight: 550; }
+  .a2 .badge i { width: 14px; height: 14px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 6px var(--teal-soft); }
+
+  .a3 { background: radial-gradient(90% 80% at 50% 110%, oklch(0.88 0.08 40 / 0.6), transparent 60%), var(--bg); }
+  .a3 .center { position: absolute; left: 0; right: 0; top: 230px; text-align: center; }
+  .a3 .mark { display: inline-flex; align-items: center; gap: 30px; }
+  .a3 .mark .wordmark { font-size: 128px; }
+  .a3 .tag { margin-top: 34px; font-size: 44px; color: var(--muted); letter-spacing: -0.01em; }
+  .a3 .tag strong { color: var(--fg); font-weight: 600; }
+  .a3 .post { width: 220px; height: 391px; top: 640px; }
+  .a3 .post.q1 { left: 610px; transform: rotate(-8deg); } .a3 .post.q2 { left: 850px; top: 610px; } .a3 .post.q3 { left: 1090px; transform: rotate(8deg); }
+
+  /* ---------- C: Postcard Journey ---------- */
+  .c-frame { background:
+      radial-gradient(circle at 1px 1px, oklch(0.2 0.02 230 / 0.07) 1.2px, transparent 1.4px) 0 0 / 28px 28px,
+      linear-gradient(180deg, oklch(0.985 0.006 80), oklch(0.97 0.012 70)); }
+  .route { position: absolute; inset: 0; }
+  .route path { fill: none; stroke: var(--coral); stroke-width: 5; stroke-dasharray: 2 16; stroke-linecap: round; }
+  .pin { position: absolute; width: 30px; height: 30px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--coral); box-shadow: 0 0 0 7px white, 0 8px 20px -4px #0004; }
+  .pin.teal { background: var(--teal); }
+  .card { position: absolute; background: white; padding: 16px 16px 58px; box-shadow: 0 2px 4px #0001, 0 26px 60px -20px oklch(0.25 0.03 60 / 0.45); border-radius: 4px; }
+  .card .img { width: 100%; height: 100%; background-size: cover; background-position: center; border-radius: 2px; }
+  .card .cap { position: absolute; left: 18px; bottom: 16px; font: 500 17px 'Geist Mono'; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+  .stamp { position: absolute; padding: 12px 18px; border: 3px solid var(--teal); color: var(--teal-ink); border-radius: 8px; font: 600 20px 'Geist Mono';
+           letter-spacing: 0.12em; text-transform: uppercase; background: oklch(1 0 0 / 0.85); }
+  .c1 h1 { position: absolute; left: 130px; top: 290px; width: 820px; font-size: 92px; line-height: 1.04; font-weight: 650; letter-spacing: -0.035em; }
+  .c1 h1 em { font-style: normal; color: var(--coral-deep); }
+  .c1 .sub { position: absolute; left: 134px; top: 560px; width: 640px; font-size: 28px; line-height: 1.45; color: var(--muted); }
+  .c1 .brand { position: absolute; left: 130px; top: 120px; display: flex; gap: 16px; align-items: center; font-size: 34px; }
+  .c2 .stage { position: absolute; left: 130px; top: 130px; }
+  .c2 .shot-card { position: absolute; left: 0; top: 0; width: 1110px; height: 790px; transform: rotate(-1.6deg); padding: 18px 18px 64px; }
+  .c2 .shot-card .img { background-image: url(../capture/precheck/studio.png); background-size: 1920px auto; background-position: -480px -110px; }
+  .c2 .cap2 { position: absolute; left: 1350px; top: 300px; width: 470px; }
+  .c2 .cap2 .mono { color: var(--coral-deep); }
+  .c2 .cap2 p { margin-top: 18px; font-size: 44px; line-height: 1.12; font-weight: 650; letter-spacing: -0.025em; }
+  .c2 .cap2 small { display: block; margin-top: 18px; font-size: 24px; color: var(--muted); line-height: 1.45; }
+  .c3 .center { position: absolute; left: 0; right: 0; top: 330px; text-align: center; }
+  .c3 .mark { display: inline-flex; align-items: center; gap: 26px; }
+  .c3 .mark .wordmark { font-size: 112px; }
+  .c3 .tag { margin-top: 28px; font-size: 40px; color: var(--muted); }
+  .c3 .tag strong { color: var(--fg); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<!-- A1 opening -->
+<section class="frame a1" id="a1"><div class="label">A · Golden Hour Studio · 1 Opening</div>
+  <div class="bleed"></div><div class="shade"></div>
+  <div class="chip"><div class="logo" style="--s:44px"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg></div><span class="wordmark">Travel<b>Promo</b></span></div>
+  <h1>Turn every tour into <em>scroll‑stopping</em> posts.</h1>
+  <p class="sub">Reels, carousels and stories — written, cut and branded from your itinerary.</p>
+  <div class="post p1" style="background-image:url(assets/round-6-luxury.jpg)"></div>
+  <div class="post p2" style="background-image:url(assets/round-6-value-story.jpg)"></div>
+</section>
+
+<!-- A2 core feature -->
+<section class="frame a2" id="a2"><div class="label">A · Golden Hour Studio · 2 Posts appear as they're made</div>
+  <div class="glow"></div>
+  <div class="stage"><div class="shot"></div></div>
+  <div class="post" style="left:1440px;top:170px;transform:rotate(4deg);background-image:url(assets/round-6-luxury.jpg)"></div>
+  <div class="badge"><i></i>Value draft ready · 95</div>
+  <div class="cap"><span class="mono">03 — Generate</span><p>Three concepts, every format. <span>Ready in minutes.</span></p></div>
+</section>
+
+<!-- A3 closing -->
+<section class="frame a3" id="a3"><div class="label">A · Golden Hour Studio · 3 Closing</div>
+  <div class="center">
+    <div class="mark"><div class="logo" style="--s:124px"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg></div><span class="wordmark">Travel<b>Promo</b></span></div>
+    <p class="tag"><strong>Your tours.</strong> Ready to post.</p>
+  </div>
+  <div class="post q1" style="background-image:url(assets/round-6-luxury.jpg)"></div>
+  <div class="post q2" style="background-image:url(assets/round-6-value-story.jpg)"></div>
+  <div class="post q3" style="background-image:url(assets/round-6-adventure-carousel-1.jpg)"></div>
+</section>
+
+<!-- C1 opening -->
+<section class="frame c-frame c1" id="c1"><div class="label">C · Postcard Journey · 1 Opening</div>
+  <svg class="route" viewBox="0 0 1920 1080"><path d="M 860 980 C 980 820, 900 640, 1080 560 S 1380 520, 1440 380 S 1620 160, 1840 120"/></svg>
+  <div class="brand"><div class="logo" style="--s:56px"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg></div><span class="wordmark">Travel<b>Promo</b></span></div>
+  <h1>Your itinerary, <em>turned into posts.</em></h1>
+  <p class="sub">Every stop on the trip becomes a Reel, a carousel or a story — on brand, in minutes.</p>
+  <div class="card" style="left:1000px;top:560px;width:330px;height:300px;transform:rotate(-5deg)"><div class="img" style="background-image:url(assets/photo-713a5af5b93d4249acaca46f13402115.jpg)"></div><span class="cap">Stop 01 · Karimabad</span></div>
+  <div class="card" style="left:1370px;top:300px;width:330px;height:300px;transform:rotate(4deg)"><div class="img" style="background-image:url(assets/photo-fa6c17a538654a6695616d097b041fc5.jpg)"></div><span class="cap">Stop 02 · Attabad Lake</span></div>
+  <div class="pin" style="left:1066px;top:540px"></div><div class="pin" style="left:1425px;top:368px"></div><div class="pin teal" style="left:1822px;top:100px"></div>
+  <div class="stamp" style="left:1530px;top:700px;transform:rotate(-8deg)">5 days · Hunza</div>
+</section>
+
+<!-- C2 core feature -->
+<section class="frame c-frame c2" id="c2"><div class="label">C · Postcard Journey · 2 Posts appear as they're made</div>
+  <svg class="route" viewBox="0 0 1920 1080"><path d="M -20 980 C 40 900, 80 780, 140 712 M 1430 140 C 1540 120, 1600 190, 1700 170 S 1880 120, 1960 60"/></svg>
+  <div class="stage"><div class="card shot-card"><div class="img"></div><span class="cap">Stop 03 · Generate</span></div></div>
+  <div class="pin" style="left:126px;top:690px"></div><div class="pin" style="left:1420px;top:122px"></div>
+  <div class="stamp" style="left:1360px;top:720px;transform:rotate(-5deg)">3 concepts · 4 formats</div>
+  <div class="cap2"><span class="mono">Stop 03</span><p>Posts appear as they're made.</p><small>Adventure, Luxury and Value drafts, scored by AI so you know which to post first.</small></div>
+</section>
+
+<!-- C3 closing -->
+<section class="frame c-frame c3" id="c3"><div class="label">C · Postcard Journey · 3 Closing</div>
+  <svg class="route" viewBox="0 0 1920 1080"><path d="M -20 820 C 300 760, 420 900, 700 860 S 900 700, 960 620"/></svg>
+  <div class="pin teal" style="left:945px;top:600px"></div>
+  <div class="center">
+    <div class="mark"><div class="logo" style="--s:108px"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg></div><span class="wordmark">Travel<b>Promo</b></span></div>
+    <p class="tag"><strong>Your tours.</strong> Ready to post.</p>
+  </div>
+  <div class="card" style="left:190px;top:120px;width:250px;height:400px;transform:rotate(-7deg)"><div class="img" style="background-image:url(assets/round-6-luxury.jpg)"></div><span class="cap">Reel</span></div>
+  <div class="card" style="left:1490px;top:110px;width:250px;height:400px;transform:rotate(6deg)"><div class="img" style="background-image:url(assets/round-6-value-story.jpg)"></div><span class="cap">Story</span></div>
+  <div class="card" style="left:1430px;top:640px;width:300px;height:340px;transform:rotate(-4deg)"><div class="img" style="background-image:url(assets/round-6-adventure-carousel-1.jpg)"></div><span class="cap">Carousel</span></div>
+  <div class="stamp" style="left:260px;top:700px;transform:rotate(-6deg)">Posted · Facebook + Instagram</div>
+</section>
+
+</body>
+</html>

@@ -34,6 +34,11 @@ public interface IApplicationDbContext
     DbSet<InsightsSyncState> InsightsSyncStates { get; }
     DbSet<AiVideoUsage> AiVideoUsages { get; }
     DbSet<AgencyAiSettings> AgencyAiSettings { get; }
+    DbSet<AgencyWhatsAppSettings> AgencyWhatsAppSettings { get; }
+    DbSet<TravelApp.Domain.WhatsApp.WhatsAppAccount> WhatsAppAccounts { get; }
+    DbSet<TravelApp.Domain.WhatsApp.WhatsAppConversation> WhatsAppConversations { get; }
+    DbSet<TravelApp.Domain.WhatsApp.WhatsAppMessage> WhatsAppMessages { get; }
+    DbSet<TravelApp.Domain.WhatsApp.WhatsAppTemplate> WhatsAppTemplates { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

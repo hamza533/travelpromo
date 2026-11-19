@@ -14,6 +14,8 @@ export type AgencyProfile = {
   website: string | null;
   email: string | null;
   city: string | null;
+  /** ISO country code ("PK"): turns local numbers into international ones for WhatsApp links. */
+  countryCode: string | null;
 };
 
 export type Preferences = {
@@ -76,6 +78,8 @@ export function useUpdateProfile() {
     mutationFn: (body: AgencyProfile) => api<AgencyProfile>('/settings/profile', { method: 'PUT', body }),
     onSuccess: (profile) => {
       queryClient.setQueryData<AgencySettings>(settingsKey, (old) => (old ? { ...old, profile } : old));
+      // The WhatsApp tab shows the number in the form chat links use.
+      void queryClient.invalidateQueries({ queryKey: ['settings', 'whatsapp'] });
       // The agency name and contact details also appear in the brand-kit preview.
       void queryClient.invalidateQueries({ queryKey: brandKitKey });
       void queryClient.invalidateQueries({ queryKey: accountKey });

@@ -30,6 +30,10 @@ public static class DependencyInjection
         services.AddScoped<StorageQuota>(); // StorageOptions are bound by the Infrastructure layer
         services.AddScoped<PostReader>();
         services.AddScoped<PublicationDispatcher>();
+        services.AddScoped<Features.WhatsApp.WhatsAppLinks>();
+        services.AddScoped<Features.WhatsApp.WhatsAppSending>();
+        services.AddScoped<Features.WhatsApp.Assistant.AssistantRunner>();
+        services.AddScoped<Features.WhatsApp.IWhatsAppEventObserver, Features.WhatsApp.TemplateStatusObserver>();
         services.AddScoped<MediaAssetReader>();
         services.AddScoped<MediaProcessingDispatcher>();
         services.AddScoped<Features.Samples.SampleReader>();

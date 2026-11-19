@@ -1,0 +1,19 @@
+# Tools (installed into Docker volumes / per machine)
+node_modules/
+
+# Rendered films and QA frames (rebuild with rv.sh; see design-spec.md)
+video/out/
+/TravelPromo-showcase*.mp4
+
+# Copies of the app's demo renders the film plays (large; copy from the app's media volume to re-render)
+video/public/media/
+
+# Exploration screenshots taken before personal details were tidied away, and scratch output
+capture/explore/
+capture/precheck/
+capture/contact*.png
+capture/contact*.html
+capture/*.log
+styleframes/out/
+# Design-stage images (older renders and library photos; not needed to re-render the film)
+styleframes/assets/

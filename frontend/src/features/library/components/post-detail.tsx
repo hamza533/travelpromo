@@ -29,6 +29,7 @@ import { ConceptBadge, FORMAT_STYLE, FormatBadge, PostStatusBadge } from './post
 import { PostMedia } from './post-media';
 import { PublishDialog } from './publish-dialog';
 import { PublicationRow } from './schedule-list';
+import { ShareToStatusButton, WhatsAppLinkButton } from '@/features/whatsapp/components/whatsapp-buttons';
 
 export function PostDetail() {
   const { id } = useParams<{ id: string }>();
@@ -139,6 +140,8 @@ function PostActions({ post, onPublish }: { post: Post; onPublish: () => void })
           <Send className="size-4" /> Publish…
         </Button>
       )}
+      <WhatsAppLinkButton kind="posts" id={post.id} />
+      <ShareToStatusButton post={post} />
       {canEdit && (
         <Button variant="destructive" disabled={remove.isPending || busy} onClick={onDelete} title={busy ? 'Wait until publishing finishes' : undefined}>
           <Trash2 className="size-4" /> Delete
