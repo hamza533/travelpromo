@@ -48,6 +48,13 @@ public sealed class Campaign : Entity
     /// <summary>Sample posts made for this campaign (one per format); formats without one use the agency's.</summary>
     public List<Guid> SampleIds { get; private set; } = [];
 
+    /// <summary>Who writes this campaign's copy: the AI (default) or a connected tool that sent it.</summary>
+    public CopySource CopySource { get; private set; }
+    /// <summary>The connected tool that wrote the copy (e.g. "Claude"), shown on its posts.</summary>
+    public string? CopyToolName { get; private set; }
+    /// <summary>The posts a connected tool wrote (only when <see cref="CopySource"/> is Supplied); a retry renders them again.</summary>
+    public List<SuppliedPost> SuppliedPosts { get; private set; } = [];
+
     /// <summary>AI clips reserved for the current round (0 when none), and the usage month they count against.</summary>
     public int AiClipsReserved { get; private set; }
     public DateOnly? AiClipsMonth { get; private set; }
@@ -126,6 +133,23 @@ public sealed class Campaign : Entity
         return list.Count == 0 ? [PostFormat.Reel] : list;
     }
 
+    /// <summary>
+    /// A connected tool wrote the posts: rounds render exactly these (no AI copy, no stock footage).
+    /// Only before the first round. The formats and picked media follow the posts.
+    /// </summary>
+    public void UseSuppliedCopy(string toolName, IEnumerable<SuppliedPost> posts, string defaultCallToAction)
+    {
+        EnsureStatus(Draft, "take ready-made posts");
+        var name = toolName.Trim();
+        if (name.Length == 0) name = "Connected tool";
+        SuppliedPosts = SuppliedCopy.Normalize(posts, defaultCallToAction);
+        CopySource = CopySource.Supplied;
+        CopyToolName = name.Length > 60 ? name[..60] : name;
+        Formats = NormalizeFormats(SuppliedPosts.Select(p => p.Format));
+        SourcingMode = SourcingMode.UserOnly;
+        PinnedMediaAssetIds = [.. SuppliedPosts.SelectMany(p => p.MediaAssetIds).Distinct()];
+    }
+
     public bool IsCurrentRound(int round) => round == GenerationRound;
 
     /// <summary>True while a round is rendering and a content-ready callback is expected.</summary>
@@ -147,6 +171,12 @@ public sealed class Campaign : Entity
         TransitionTo(Revising, now);
         RevisionNotes = notes.Trim();
         RevisionCount++;
+        // A revision is written by the AI: the tool's posts stay as they were, its media is reused.
+        if (CopySource == CopySource.Supplied)
+        {
+            CopySource = CopySource.Generated;
+            SourcingMode = SourcingMode.HybridBlend;
+        }
         BeginRound();
     }
 

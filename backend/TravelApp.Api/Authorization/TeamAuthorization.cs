@@ -31,13 +31,13 @@ public static class TeamPolicies
         // their JWT expires.
         options.DefaultPolicy = new AuthorizationPolicyBuilder()
             .RequireAuthenticatedUser()
-            .AddRequirements(new TeamRequirement("member", _ => true))
+            .AddRequirements(AccessKeyRequirement.Instance, new TeamRequirement("member", _ => true))
             .Build();
-        options.AddPolicy(Edit, p => p.RequireAuthenticatedUser().AddRequirements(new TeamRequirement("create, delete or change settings", r => r.CanEdit())));
-        options.AddPolicy(Publish, p => p.RequireAuthenticatedUser().AddRequirements(new TeamRequirement("publish, schedule or create ads", r => r.CanPublish())));
-        options.AddPolicy(ManageTeam, p => p.RequireAuthenticatedUser().AddRequirements(new TeamRequirement("manage the team", r => r.CanManageTeam())));
-        options.AddPolicy(ManageAi, p => p.RequireAuthenticatedUser().AddRequirements(new TeamRequirement("change the AI model", r => r.CanManageTeam())));
-        options.AddPolicy(ManageWhatsApp, p => p.RequireAuthenticatedUser().AddRequirements(new TeamRequirement("change the WhatsApp settings", r => r.CanManageTeam())));
+        options.AddPolicy(Edit, p => p.RequireAuthenticatedUser().AddRequirements(AccessKeyRequirement.Instance, new TeamRequirement("create, delete or change settings", r => r.CanEdit())));
+        options.AddPolicy(Publish, p => p.RequireAuthenticatedUser().AddRequirements(AccessKeyRequirement.Instance, new TeamRequirement("publish, schedule or create ads", r => r.CanPublish())));
+        options.AddPolicy(ManageTeam, p => p.RequireAuthenticatedUser().AddRequirements(AccessKeyRequirement.Instance, new TeamRequirement("manage the team", r => r.CanManageTeam())));
+        options.AddPolicy(ManageAi, p => p.RequireAuthenticatedUser().AddRequirements(AccessKeyRequirement.Instance, new TeamRequirement("change the AI model", r => r.CanManageTeam())));
+        options.AddPolicy(ManageWhatsApp, p => p.RequireAuthenticatedUser().AddRequirements(AccessKeyRequirement.Instance, new TeamRequirement("change the WhatsApp settings", r => r.CanManageTeam())));
     }
 }
 

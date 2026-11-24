@@ -1,7 +1,7 @@
-import { Bookmark, BookmarkCheck, Film, GalleryHorizontal, Image as ImageIcon, Smartphone, type LucideIcon } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Bot, Film, GalleryHorizontal, Image as ImageIcon, Smartphone, type LucideIcon } from 'lucide-react';
 import { ToneBadge } from '@/components/tone-badge';
 import type { Tone } from '@/lib/tones';
-import { FORMAT_LABELS, type Concept, type PostFormat, type PostStatus } from '../types';
+import { FORMAT_LABELS, type Concept, type Post, type PostFormat, type PostStatus } from '../types';
 
 export const FORMAT_STYLE: Record<PostFormat, { tone: Tone; icon: LucideIcon }> = {
   Reel: { tone: 'violet', icon: Film },
@@ -42,5 +42,16 @@ export function PostStatusBadge({ status, className }: { status: PostStatus; cla
     <ToneBadge tone="gray" icon={Bookmark} className={className}>
       Draft
     </ToneBadge>
+  );
+}
+
+/** Where a post came from: its AI idea (Adventure, Luxury, Value) or the connected tool that wrote it. */
+export function SourceBadge({ post, className }: { post: Pick<Post, 'concept' | 'fromTool'>; className?: string }) {
+  return post.fromTool ? (
+    <ToneBadge tone="coral" icon={Bot} className={className}>
+      From {post.fromTool}
+    </ToneBadge>
+  ) : (
+    <ConceptBadge concept={post.concept} className={className} />
   );
 }

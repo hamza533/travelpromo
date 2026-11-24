@@ -37,6 +37,20 @@ internal sealed class CampaignConfiguration : IEntityTypeConfiguration<Campaign>
         // Deleting a track keeps the campaign: its next round falls back to automatic music.
         b.HasOne<TravelApp.Domain.Media.MusicTrack>().WithMany().HasForeignKey(x => x.MusicTrackId).OnDelete(DeleteBehavior.SetNull);
 
+        // Copy written by a connected tool: a small list only read with the campaign (jsonb).
+        b.Property(x => x.CopySource).HasConversion<string>().HasMaxLength(12).HasDefaultValue(CopySource.Generated);
+        b.Property(x => x.CopyToolName).HasMaxLength(60);
+        b.Property(x => x.SuppliedPosts)
+            .HasColumnType("jsonb")
+            .HasDefaultValueSql("'[]'::jsonb")
+            .HasConversion(
+                v => System.Text.Json.JsonSerializer.Serialize(v, SuppliedJson.Options),
+                v => System.Text.Json.JsonSerializer.Deserialize<List<SuppliedPost>>(v, SuppliedJson.Options) ?? new List<SuppliedPost>(),
+                new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<List<SuppliedPost>>(
+                    (a, c) => System.Text.Json.JsonSerializer.Serialize(a, SuppliedJson.Options) == System.Text.Json.JsonSerializer.Serialize(c, SuppliedJson.Options),
+                    v => System.Text.Json.JsonSerializer.Serialize(v, SuppliedJson.Options).GetHashCode(),
+                    v => System.Text.Json.JsonSerializer.Deserialize<List<SuppliedPost>>(System.Text.Json.JsonSerializer.Serialize(v, SuppliedJson.Options), SuppliedJson.Options)!));
+
         b.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
         b.Property(x => x.RevisionNotes).HasMaxLength(2000);
         b.Property(x => x.LastError).HasMaxLength(2000);
@@ -63,6 +77,8 @@ internal sealed class PostConfiguration : IEntityTypeConfiguration<Post>
         b.Property(x => x.Caption).HasMaxLength(2200).IsRequired();
         b.Property(x => x.AiScore).HasPrecision(5, 2);
         b.Property(x => x.AiRationale).HasMaxLength(2000);
+        b.Property(x => x.Origin).HasConversion<string>().HasMaxLength(16).HasDefaultValue(PostOrigin.Generated);
+        b.Property(x => x.OriginToolName).HasMaxLength(60);
         b.Property(x => x.Version).IsRowVersion();
 
         // Assets are a small ordered list that's always loaded with the post: a jsonb column.
@@ -109,4 +125,13 @@ internal sealed class PublicationConfiguration : IEntityTypeConfiguration<Public
         b.HasIndex(x => new { x.AgencyId, x.ScheduledForUtc });
         b.HasIndex(x => x.PostId);
     }
+}
+
+/// <summary>JSON for <see cref="Campaign.SuppliedPosts"/>: enum names, camelCase.</summary>
+internal static class SuppliedJson
+{
+    public static readonly System.Text.Json.JsonSerializerOptions Options = new(System.Text.Json.JsonSerializerDefaults.Web)
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+    };
 }

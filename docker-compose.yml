@@ -196,6 +196,8 @@ services:
       Media__RootPath: /data/media
       Media__PublicBaseUrl: ${BACKEND_PUBLIC_URL:-http://localhost:5000}
       Media__AppBaseUrl: ${BACKEND_APP_URL:-http://localhost:5000}
+      # Where connected tools (Claude, Cursor, Codex on the agency's computer) reach the API.
+      ConnectedTools__ApiUrl: ${CONNECTED_TOOLS_API_URL:-${BACKEND_APP_URL:-http://localhost:5000}}
       Storage__DefaultQuotaBytes: ${STORAGE_QUOTA_BYTES:-2147483648}
     volumes:
       - ./backend:/app

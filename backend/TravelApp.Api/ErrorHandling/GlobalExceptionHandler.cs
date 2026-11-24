@@ -27,6 +27,7 @@ internal sealed class GlobalExceptionHandler(IProblemDetailsService problemDetai
             StorageQuotaExceededException e => (StatusCodes.Status409Conflict, "Storage full", e.Message),
             // Our own rule messages are written for customers already: shown as they are.
             ConflictException e => (StatusCodes.Status409Conflict, "Can't do that right now", e.Message),
+            ForbiddenException e => (StatusCodes.Status403Forbidden, "Not allowed", e.Message),
             DomainException e => (StatusCodes.Status409Conflict, "Can't do that right now", e.Message),
             DbUpdateConcurrencyException => (StatusCodes.Status409Conflict, "Changed elsewhere",
                 "Someone else changed this at the same time. Reload the page and try again."),

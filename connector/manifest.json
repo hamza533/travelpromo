@@ -1,0 +1,48 @@
+{
+  "manifest_version": "0.2",
+  "name": "travelpromo",
+  "display_name": "TravelPromo",
+  "version": "0.1.0",
+  "description": "Make social posts for your tours with TravelPromo: use your media library and the photos and videos in folders you choose.",
+  "long_description": "Lets Claude read your tours, brand kit and media library, look at photos and videos in the folders you choose, upload them, and make post drafts in TravelPromo for your team to review. Create the access key in TravelPromo under Settings, Connected tools.",
+  "author": { "name": "TravelPromo" },
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/index.js", "${user_config.folders}"],
+      "env": {
+        "TRAVELPROMO_URL": "${user_config.travelpromo_url}",
+        "TRAVELPROMO_KEY": "${user_config.access_key}"
+      }
+    }
+  },
+  "user_config": {
+    "travelpromo_url": {
+      "type": "string",
+      "title": "TravelPromo address",
+      "description": "Shown in TravelPromo under Settings, Connected tools.",
+      "default": "http://localhost:5000",
+      "required": true
+    },
+    "access_key": {
+      "type": "string",
+      "title": "Access key",
+      "description": "Create one in TravelPromo under Settings, Connected tools.",
+      "sensitive": true,
+      "required": true
+    },
+    "folders": {
+      "type": "directory",
+      "title": "Folders Claude may read",
+      "description": "Photos, videos and music in these folders (and their subfolders) can be viewed and uploaded.",
+      "multiple": true,
+      "required": false,
+      "default": []
+    }
+  },
+  "compatibility": {
+    "runtimes": { "node": ">=20.0.0" }
+  }
+}

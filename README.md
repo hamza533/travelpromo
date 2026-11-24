@@ -214,3 +214,34 @@ customer messages being used to train models.
 **Development.** Meta's free test number (WhatsApp → API Setup) goes in `WHATSAPP_DEV_*`; then
 "Connect test number" appears in Settings → WhatsApp (messages work with up to 5 allowed phones).
 Without a phone, `scripts/whatsapp-simulate.mjs` posts signed sample messages to the local API.
+
+## Connected tools (Claude, Cursor, Codex…)
+
+Agencies can let an AI assistant on their own computer make posts. The assistant runs the
+**connector** (`connector/`, an MCP server over stdio, Node 20+), which talks to the API with a
+**personal access key** and reads only the local folders the agency lists.
+
+- **Access keys** (Settings → Connected tools): `Authorization: Bearer tp_…`. The key acts as the
+  member who made it, so their role still applies (and removing them stops their keys). Stored as a
+  SHA-256 hash, shown once. Permissions: view (always), drafts (upload media, tours, drafts), and —
+  only the Owner can grant them — schedule and publish. Paid ads are never possible with a key.
+  Endpoints are closed to keys unless listed in `AccessKeyRoutes.Allowed`
+  (`backend/TravelApp.Api/Authorization/AccessKeyPolicies.cs`); team, settings, AI model, WhatsApp
+  and Meta connections stay app-only. 120 requests and 30 uploads per minute per key; every change
+  a key makes is listed under "Recent activity".
+- **Two ways to make drafts:** `POST /api/campaigns` (TravelPromo's AI writes them, as in the app)
+  or `POST /api/campaigns/from-copy` (the assistant writes them: up to 3 posts per format, each with
+  its words and library media). From-copy rounds go to the n8n workflow
+  `TravelApp - Render drafts from a connected tool` (`render-drafts.json`), which renders each post
+  with the brand kit and reports it like a generated one. Those drafts show "From Claude" (etc.) in
+  the studio; asking for changes hands the campaign to the AI.
+- **Uploads into a folder:** `POST /api/media` takes an optional `folderId` form field.
+- **Address tools use:** `CONNECTED_TOOLS_API_URL` (empty = `BACKEND_APP_URL`).
+
+The connector's tools: `agency_overview`, `list_tours`, `get_tour`, `create_tour`,
+`browse_local_folder`, `view_local_image`, `view_local_video` (frames need ffmpeg),
+`upload_local_files`, `list_media`, `list_media_folders`, `view_media`, `list_music`,
+`create_posts_from_copy`, `generate_posts`, `request_changes`, `wait_for_drafts`, `list_posts`,
+`view_post`, `update_post_text`, `save_posts`, and — only when the key allows it —
+`list_social_pages`, `schedule_post`, `publish_post_now` (each needs `confirm: true`). See
+`connector/README.md` for setup in each assistant and how to test it.

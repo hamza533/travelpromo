@@ -7,7 +7,8 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
-const src = (path) => readFileSync(new URL(`./src/${path}`, import.meta.url), 'utf8').trimEnd();
+// Line endings normalized: a Windows checkout (CRLF) must build the same JSON.
+const src = (path) => readFileSync(new URL(`./src/${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n').trimEnd();
 
 // Stable ids so re-imports update nodes in place and webhook URLs never change.
 const uuid = (seed) => {
@@ -603,11 +604,69 @@ const draft = workflow('tvlDraftTour0001', 'TravelApp - Draft tour from text', [
   ['Parse draft', 'Respond error', 1],
 ], { saveDataSuccessExecution: 'none', saveDataErrorExecution: 'all' });
 
+// ── Render drafts a connected tool wrote ──────────────────────────────────────
+
+const R = 'render-drafts';
+const renderDrafts = workflow('tvlRenderDrafts1', 'TravelApp - Render drafts from a connected tool', [
+  sticky(R, 'About', [
+    '## TravelApp - Render drafts from a connected tool',
+    'Triggered by the .NET API (`POST /webhook/render-drafts`, HMAC-signed) when a connected tool (Claude, Cursor, Codex…) sends finished posts.',
+    'The backend already built every renderer request (brand kit, the chosen library media, the tool\'s words): no AI copy, no stock search. Each job renders in turn -> `post-ready` (the studio shows it at once) -> `content-ready` at the end, exactly like the generation workflow.',
+    'Code nodes are generated from `n8n/src` - edit there and rebuild.',
+  ].join('\n\n'), [-40, -200], 560, 240),
+  webhook(R, 'Webhook: render drafts', 'render-drafts', [0, 320]),
+  code(R, 'Verify signature', ['shared/verify-signature.js'], [220, 320]),
+  ifSignatureValid(R, 'Signature valid?', [440, 320]),
+  respond(R, 'Respond 202', 202, { accepted: true }, [660, 220]),
+  respond(R, 'Respond 401', 401, { error: 'invalid signature' }, [660, 440]),
+  code(R, 'Prepare job', ['render-drafts/prepare-job.js'], [880, 220]),
+  // Named like the generation step: build-callback.js reads the jobs from this node.
+  code(R, 'Assemble render jobs', ['render-drafts/render-jobs.js'], [1100, 220], { onError: 'continueErrorOutput' }),
+  loop(R, 'Render each', [1320, 220]),
+  code(R, 'Current job', ['generate/current-job.js'], [1540, 420]),
+  http(R, 'Render video', {
+    method: 'POST',
+    url: "={{ $('Prepare job').first().json.config.rendererUrl }}/renders",
+    sendBody: true,
+    specifyBody: 'json',
+    jsonBody: '={{ JSON.stringify($json.renderRequest) }}',
+    options: { timeout: 900000 },
+  }, [1760, 420], { onError: 'continueRegularOutput' }),
+  code(R, 'Post callback', ['generate/post-from-render.js', 'generate/post-callback.js'], [1980, 420]),
+  code(R, 'Sign post', ['shared/sign-callback.js'], [2200, 420]),
+  { ...signedCallback(R, 'POST post-ready', '/api/webhooks/n8n/post-ready', 'Prepare job', [2420, 420]), onError: 'continueRegularOutput' },
+  code(R, 'Keep render result', ['generate/keep-render.js'], [2640, 420]),
+  code(R, 'Build callback', ['generate/ai-clip-summary.js', 'generate/post-from-render.js', 'generate/build-callback.js'], [1540, 120]),
+  code(R, 'Report failure', ['render-drafts/report-failure.js'], [1540, 640]),
+  code(R, 'Sign callback', ['shared/sign-callback.js'], [1760, 120]),
+  signedCallback(R, 'POST content-ready', '/api/webhooks/n8n/content-ready', 'Prepare job', [1980, 120]),
+], [
+  ['Webhook: render drafts', 'Verify signature'],
+  ['Verify signature', 'Signature valid?'],
+  ['Signature valid?', 'Respond 202', 0],
+  ['Signature valid?', 'Respond 401', 1],
+  ['Respond 202', 'Prepare job'],
+  ['Prepare job', 'Assemble render jobs'],
+  ['Assemble render jobs', 'Render each', 0],
+  ['Assemble render jobs', 'Report failure', 1],
+  ['Render each', 'Build callback', 0],
+  ['Render each', 'Current job', 1],
+  ['Current job', 'Render video'],
+  ['Render video', 'Post callback'],
+  ['Post callback', 'Sign post'],
+  ['Sign post', 'POST post-ready'],
+  ['POST post-ready', 'Keep render result'],
+  ['Keep render result', 'Render each'],
+  ['Build callback', 'Sign callback'],
+  ['Report failure', 'Sign callback'],
+  ['Sign callback', 'POST content-ready'],
+], { saveDataSuccessExecution: 'all', saveDataErrorExecution: 'all' });
+
 // ── Output ────────────────────────────────────────────────────────────────────
 
 // Code nodes run as an async function body (top-level await/return), so compile them that way.
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-for (const wf of [generate, publish, media, draft]) {
+for (const wf of [generate, publish, media, draft, sample, renderDrafts]) {
   for (const n of wf.nodes.filter((n) => n.type === 'n8n-nodes-base.code')) {
     try {
       new AsyncFunction(n.parameters.jsCode);
@@ -618,7 +677,7 @@ for (const wf of [generate, publish, media, draft]) {
 }
 
 mkdirSync(new URL('./workflows/', import.meta.url), { recursive: true });
-for (const [file, wf] of [['generate-tour-promo.json', generate], ['publish-to-meta.json', publish], ['process-media.json', media], ['draft-tour.json', draft], ['analyze-sample.json', sample]]) {
+for (const [file, wf] of [['generate-tour-promo.json', generate], ['publish-to-meta.json', publish], ['process-media.json', media], ['draft-tour.json', draft], ['analyze-sample.json', sample], ['render-drafts.json', renderDrafts]]) {
   writeFileSync(new URL(`./workflows/${file}`, import.meta.url), JSON.stringify(wf, null, 2) + '\n');
   console.log(`wrote workflows/${file} (${wf.nodes.length} nodes)`);
 }

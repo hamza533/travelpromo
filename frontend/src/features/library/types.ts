@@ -49,6 +49,8 @@ export type Post = {
   publications: Publication[];
   /** Its folder in the Library (null = unfiled). */
   folderId: string | null;
+  /** Written by a connected tool (e.g. "Claude") instead of the app's AI; null for AI drafts. */
+  fromTool: string | null;
 };
 
 export const FORMAT_LABELS: Record<PostFormat, string> = {

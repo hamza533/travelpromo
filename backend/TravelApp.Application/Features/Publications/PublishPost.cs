@@ -63,6 +63,14 @@ internal sealed class PublishPostHandler(
             ?? throw new NotFoundException(nameof(MetaAccount), request.MetaAccountId);
 
         var now = time.GetUtcNow();
+        // Connected tools: never paid ads; publishing right away needs a key the Owner allowed to publish.
+        if (currentUser.IsAccessKey)
+        {
+            if (request.CreateAd)
+                throw Invalid(nameof(request.CreateAd), "Connected tools can't create paid ads. Do that in the TravelPromo app.");
+            if (request.ScheduledForLocal is null && !currentUser.KeyScopes.HasFlag(Domain.AccessKeys.AccessScopes.Publish))
+                throw Invalid(nameof(request.ScheduledForLocal), "This access key may schedule posts but not publish them right away.");
+        }
         if (account.IsTokenExpired(now))
             throw Invalid(nameof(request.MetaAccountId), "The Meta connection has expired. Reconnect the account first.");
         if (request.PublishToInstagram && account.InstagramBusinessAccountId is null)

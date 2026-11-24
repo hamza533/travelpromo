@@ -38,7 +38,7 @@ import { IN_PROGRESS, useCampaign, useCampaignCommand } from '@/features/campaig
 import { StatusBadge } from '@/features/campaigns/components/status-badge';
 import type { Campaign } from '@/features/campaigns/types';
 import { useSavePosts, useUpdatePost } from '@/features/library/api';
-import { CONCEPT_TONE, ConceptBadge, PostStatusBadge } from '@/features/library/components/post-badges';
+import { CONCEPT_TONE, PostStatusBadge, SourceBadge } from '@/features/library/components/post-badges';
 import { PostMedia } from '@/features/library/components/post-media';
 import { PublicationStatusBadge } from '@/features/library/components/publication-status-badge';
 import { PublishDialog } from '@/features/library/components/publish-dialog';
@@ -262,14 +262,14 @@ function DraftsPane({ posts, selectedId, onSelect }: { posts: Post[]; selectedId
                 {thumb && <img src={thumb} alt="" className="size-full object-cover" />}
               </span>
               <span className="min-w-0 flex-1 space-y-1">
-                <ConceptBadge concept={post.concept} />
+                <SourceBadge post={post} />
                 {post.status === 'Saved' && (
                   <span className="flex items-center gap-1 text-[11px] text-teal-600 dark:text-teal-400">
                     <BookmarkCheck className="size-3" /> In library
                   </span>
                 )}
               </span>
-              <ScoreRing score={post.aiScore} size={34} />
+              {!post.fromTool && <ScoreRing score={post.aiScore} size={34} />}
             </button>
           );
         })}
@@ -281,7 +281,7 @@ function DraftsPane({ posts, selectedId, onSelect }: { posts: Post[]; selectedId
 function ConceptSwitcher({ posts, selectedId, onSelect }: { posts: Post[]; selectedId: string; onSelect: (id: string) => void }) {
   return (
     <div className="flex flex-wrap justify-center gap-2" role="group" aria-label="Concept">
-      {posts.map((post) => {
+      {posts.map((post, index) => {
         const tone = TONES[CONCEPT_TONE[post.concept]];
         const selected = post.id === selectedId;
         return (
@@ -292,8 +292,10 @@ function ConceptSwitcher({ posts, selectedId, onSelect }: { posts: Post[]; selec
             onClick={() => onSelect(post.id)}
             className={cn('inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium', selected ? tone.solid : tone.soft)}
           >
-            {post.concept}
-            <span className={cn('rounded-full px-1.5 text-xs tabular-nums', selected ? 'bg-white/25' : 'bg-background/60')}>{Math.round(post.aiScore)}</span>
+            {post.fromTool ? `Draft ${index + 1}` : post.concept}
+            {!post.fromTool && (
+              <span className={cn('rounded-full px-1.5 text-xs tabular-nums', selected ? 'bg-white/25' : 'bg-background/60')}>{Math.round(post.aiScore)}</span>
+            )}
           </button>
         );
       })}
@@ -391,10 +393,10 @@ function Inspector({
     <>
       <Pane title="AI insight" icon={WandSparkles} tone="amber">
         <div className="flex items-start gap-3">
-          <ScoreRing score={post.aiScore} size={56} />
+          {!post.fromTool && <ScoreRing score={post.aiScore} size={56} />}
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap gap-1">
-              <ConceptBadge concept={post.concept} />
+              <SourceBadge post={post} />
               <PostStatusBadge status={post.status} />
               {latest && <PublicationStatusBadge status={latest.status} />}
             </div>

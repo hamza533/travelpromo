@@ -38,6 +38,9 @@ public sealed class UnauthorizedException(string message) : Exception(message);
 /// <summary>409</summary>
 public sealed class ConflictException(string message) : Exception(message);
 
+/// <summary>403 — signed in, but not allowed to do this.</summary>
+public sealed class ForbiddenException(string message) : Exception(message);
+
 /// <summary>409 — the agency is out of storage; carries the numbers so the UI can show them.</summary>
 public sealed class StorageQuotaExceededException(long usedBytes, long quotaBytes, long requestedBytes)
     : Exception(BuildMessage(usedBytes, quotaBytes, requestedBytes))

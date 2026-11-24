@@ -24,6 +24,11 @@ public static class CampaignEndpoints
             AcceptedStatus(await sender.Send(command, ct)))
             .RequireAuthorization(TeamPolicies.Edit);
 
+        // Posts a connected tool wrote, rendered as drafts with the brand kit (no AI copy).
+        group.MapPost("/from-copy", async (CreateFromCopyCommand command, ISender sender, CancellationToken ct) =>
+            AcceptedStatus(await sender.Send(command, ct)))
+            .RequireAuthorization(TeamPolicies.Edit);
+
         // Revisions and retries are review actions: any member may ask for new drafts.
 
         group.MapPost("/{id:guid}/revisions", async (Guid id, RevisionRequest body, ISender sender, CancellationToken ct) =>

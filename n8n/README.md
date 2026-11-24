@@ -6,6 +6,7 @@
 | `TravelApp - Publish to Meta` | `POST /webhook/publish-to-meta` | Facebook video + Instagram Reel and/or a **paused** Marketing API ad → `POST /api/webhooks/n8n/publish-result` |
 | `TravelApp - Draft tour from text` | `POST /webhook/draft-tour` | **Synchronous**: Gemini turns free-text notes into tour details; answers `{ draft }` or `{ error, detail }` (422) |
 | `TravelApp - Process media upload` | `POST /webhook/process-media` | Renderer normalizes an upload (ffmpeg) → Gemini vision tags + description → Gemini embedding → `POST /api/webhooks/n8n/media-processed` |
+| `TravelApp - Render drafts from a connected tool` | `POST /webhook/render-drafts` | Posts a connected tool (Claude, Cursor, Codex) wrote: the API sends ready-made renderer requests → Remotion renders each → `post-ready` per post, `content-ready` at the end (no AI copy, no stock search) |
 
 All webhooks reject anything not signed by the backend (HMAC-SHA256 over `"{timestamp}.{rawBody}"`,
 headers `X-TravelApp-Timestamp` / `X-TravelApp-Signature`), and both callbacks are signed the same way.
@@ -47,7 +48,7 @@ docker compose restart n8n
 ```
 
 (`publish-to-meta.json` / `tvlPublish000001` for the publish workflow, `process-media.json` /
-`tvlMedia00000001` for media processing, `draft-tour.json` / `tvlDraftTour0001` for AI drafts.) Changes made directly in
+`tvlMedia00000001` for media processing, `draft-tour.json` / `tvlDraftTour0001` for AI drafts, `render-drafts.json` / `tvlRenderDrafts1` for drafts from connected tools.) Changes made directly in
 the n8n editor are overwritten by the next import — port them back to `src/` first.
 
 ## Settings

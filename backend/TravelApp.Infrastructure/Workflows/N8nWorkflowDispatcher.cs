@@ -29,6 +29,9 @@ internal sealed class N8nWorkflowDispatcher(
     public Task DispatchGenerationAsync(GenerationWorkflowRequest request, CancellationToken cancellationToken) =>
         PostAsync(options.Value.GenerateWebhookPath, request, cancellationToken);
 
+    public Task DispatchRenderDraftsAsync(RenderDraftsWorkflowRequest request, CancellationToken cancellationToken) =>
+        PostAsync(options.Value.RenderDraftsWebhookPath, request, cancellationToken);
+
     public Task DispatchPublishAsync(PublishWorkflowRequest request, CancellationToken cancellationToken) =>
         PostAsync(options.Value.PublishWebhookPath, request, cancellationToken);
 

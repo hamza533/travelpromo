@@ -6,7 +6,7 @@ import { TONES } from '@/lib/tones';
 import { MoveToFolderMenu } from '@/features/folders/components/folders';
 import { cn } from '@/lib/utils';
 import { headlinePublication, type Post } from '../types';
-import { ConceptBadge, FORMAT_STYLE, FormatBadge } from './post-badges';
+import { FORMAT_STYLE, FormatBadge, SourceBadge } from './post-badges';
 import { PostMedia } from './post-media';
 import { PublicationStatusBadge } from './publication-status-badge';
 
@@ -30,13 +30,13 @@ export function PostCard({ post, canOrganize = false }: { post: Post; canOrganiz
               </ToneBadge>
             )}
           </div>
-          <ScoreRing score={post.aiScore} size={34} className="absolute right-2 bottom-2 rounded-full bg-card/90 shadow-sm" />
+          {!post.fromTool && <ScoreRing score={post.aiScore} size={34} className="absolute right-2 bottom-2 rounded-full bg-card/90 shadow-sm" />}
         </div>
         <div className="space-y-2 p-3">
           <p className="line-clamp-2 text-sm leading-snug font-medium">{post.headline}</p>
           <p className="truncate text-xs text-muted-foreground">{post.campaignTitle}</p>
           <div className="flex flex-wrap gap-1">
-            <ConceptBadge concept={post.concept} />
+            <SourceBadge post={post} />
             {latest && <PublicationStatusBadge status={latest.status} />}
           </div>
         </div>

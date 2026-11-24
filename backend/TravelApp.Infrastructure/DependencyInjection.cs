@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.AuthenticatedEncryption;
@@ -50,6 +51,7 @@ public static class DependencyInjection
 
         // WhatsApp Business Platform: sending, connecting numbers and checking Meta's callback signatures.
         services.AddOptions<TravelApp.Application.Common.WhatsApp.WhatsAppOptions>().BindConfiguration(TravelApp.Application.Common.WhatsApp.WhatsAppOptions.SectionName);
+        services.AddOptions<TravelApp.Application.Features.AccessKeys.ConnectedToolsOptions>().BindConfiguration(TravelApp.Application.Features.AccessKeys.ConnectedToolsOptions.SectionName);
         services.AddHttpClient<IWhatsAppClient, WhatsApp.WhatsAppCloudClient>(client => client.Timeout = TimeSpan.FromSeconds(30));
         services.AddSingleton<Security.MetaWebhookSignature>();
 
@@ -105,7 +107,15 @@ public static class DependencyInjection
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        // The app signs in with JWTs; connected tools (Claude, Cursor, Codex…) with personal access
+        // keys ("Bearer tp_…"). A selector scheme routes each request to the right check.
+        services.AddAuthentication(Security.AccessKeyAuthentication.SelectorScheme)
+            .AddPolicyScheme(Security.AccessKeyAuthentication.SelectorScheme, "App or connected tool", o =>
+                o.ForwardDefaultSelector = context => Security.AccessKeyAuthentication.KeyFrom(context.Request) is not null
+                    ? Security.AccessKeyAuthentication.Scheme
+                    : JwtBearerDefaults.AuthenticationScheme)
+            .AddScheme<AuthenticationSchemeOptions, Security.AccessKeyHandler>(Security.AccessKeyAuthentication.Scheme, null)
+            .AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
             .Configure<IOptions<JwtOptions>>((bearer, jwtOptions) =>
             {
