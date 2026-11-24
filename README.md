@@ -215,7 +215,7 @@ customer messages being used to train models.
 "Connect test number" appears in Settings → WhatsApp (messages work with up to 5 allowed phones).
 Without a phone, `scripts/whatsapp-simulate.mjs` posts signed sample messages to the local API.
 
-## Connected tools (Claude, Cursor, Codex…)
+## Connected tools (Claude, Cursor, Codex, Antigravity…)
 
 Agencies can let an AI assistant on their own computer make posts. The assistant runs the
 **connector** (`connector/`, an MCP server over stdio, Node 20+), which talks to the API with a
