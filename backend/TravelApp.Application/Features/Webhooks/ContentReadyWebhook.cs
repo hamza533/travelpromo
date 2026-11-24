@@ -154,7 +154,8 @@ internal static class RenderedPosts
             var post = Post.CreateDraft(
                 campaign.AgencyId, campaign.Id, round, generated.Format, generated.Concept,
                 generated.Headline, generated.Caption, generated.Hashtags ?? [], generated.SearchKeywords ?? [],
-                generated.AiScore, generated.AiRationale, generated.DurationSeconds, assets, now);
+                generated.AiScore, generated.AiRationale, generated.DurationSeconds, assets, now,
+                campaign.CopySource == CopySource.Supplied ? campaign.CopyToolName ?? "Connected tool" : null);
             db.MediaFiles.AddRange(files);
             db.Posts.Add(post);
             return true;

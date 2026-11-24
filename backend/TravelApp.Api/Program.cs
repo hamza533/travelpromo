@@ -25,6 +25,8 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 builder.Services.AddAuthorization(options => options.AddTeamPolicies());
 builder.Services.AddScoped<IAuthorizationHandler, TeamRequirementHandler>();
+builder.Services.AddSingleton<IAuthorizationHandler, AccessKeyRequirementHandler>();
+builder.Services.AddAccessKeyRateLimits();
 builder.Services.AddSingleton<IAuthorizationMiddlewareResultHandler, TeamAuthorizationResultHandler>();
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [])
@@ -47,7 +49,9 @@ app.UseMediaFiles(); // /media/** — before auth: Meta and the renderer fetch t
 app.UseCors();
 app.UseMiddleware<WebhookSignatureMiddleware>();
 app.UseAuthentication();
+app.UseRateLimiter(); // per access key; the app's own users aren't limited
 app.UseAuthorization();
+app.UseMiddleware<AccessKeyActivityMiddleware>();
 
 app.MapHealthChecks("/health");
 
@@ -57,6 +61,7 @@ api.MapBrandKitEndpoints();
 api.MapSettingsEndpoints();
 api.MapWhatsAppEndpoints();
 api.MapWhatsAppInboxEndpoints();
+api.MapAccessKeyEndpoints();
 api.MapAccountEndpoints();
 api.MapCampaignEndpoints();
 api.MapPostEndpoints();

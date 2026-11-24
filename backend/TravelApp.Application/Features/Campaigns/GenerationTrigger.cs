@@ -195,6 +195,12 @@ internal sealed class GenerationTrigger(
             preferences.CaptionLanguage, preferences.ToneOfVoice.ToString(), preferences.UseEmojis,
             preferences.DefaultHashtags, preferences.DefaultCallToAction);
 
+        if (campaign.CopySource == CopySource.Supplied)
+        {
+            await TriggerSuppliedAsync(campaign, brandKit, cancellationToken);
+            return;
+        }
+
         var request = new GenerationWorkflowRequest(
             campaign.Id,
             campaign.AgencyId,
@@ -225,11 +231,110 @@ internal sealed class GenerationTrigger(
         }
         catch (UpstreamServiceException ex)
         {
-            // The campaign itself was created fine; record the failure so the client can retry.
-            logger.LogWarning(ex, "Generation dispatch failed for campaign {CampaignId} round {Round}", campaign.Id, campaign.GenerationRound);
-            campaign.MarkGenerationFailed(campaign.GenerationRound, ex.Message, time.GetUtcNow());
-            await aiFootage.SettleAsync(campaign, generated: 0, seconds: 0, cancellationToken); // nothing was made
-            await db.SaveChangesAsync(cancellationToken);
+            await FailDispatchAsync(campaign, ex, cancellationToken);
         }
+    }
+
+    private async Task FailDispatchAsync(Campaign campaign, Exception ex, CancellationToken cancellationToken)
+    {
+        // The campaign itself was created fine; record the failure so the client can retry.
+        logger.LogWarning(ex, "Generation dispatch failed for campaign {CampaignId} round {Round}", campaign.Id, campaign.GenerationRound);
+        campaign.MarkGenerationFailed(campaign.GenerationRound, ex.Message, time.GetUtcNow());
+        await aiFootage.SettleAsync(campaign, generated: 0, seconds: 0, cancellationToken); // nothing was made
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    // ── Posts a connected tool wrote ─────────────────────────────────────────
+
+    private const int SuppliedReelSeconds = 20;
+
+    /// <summary>Renders the tool's posts as written: brand kit + the chosen library media, no AI.</summary>
+    private async Task TriggerSuppliedAsync(Campaign campaign, BrandKitPayload brandKit, CancellationToken cancellationToken)
+    {
+        var ids = campaign.SuppliedPosts.SelectMany(p => p.MediaAssetIds).Distinct().ToList();
+        var assets = await db.MediaAssets.AsNoTracking()
+            .Where(a => a.AgencyId == campaign.AgencyId && ids.Contains(a.Id) && a.Status == MediaAssetStatus.Ready)
+            .ToListAsync(cancellationToken);
+        var fileIds = assets.Select(a => a.FileId).ToList();
+        var paths = await db.MediaFiles.AsNoTracking().Where(f => fileIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, f => f.RelativePath, cancellationToken);
+        var media = assets.Where(a => paths.ContainsKey(a.FileId)).ToDictionary(a => a.Id, a => new RenderMediaPayload(
+            a.Type == MediaAssetType.Video ? "video" : "image", storage.GetPublicUrl(paths[a.FileId]),
+            a.Width, a.Height, a.DurationSeconds, brandKit.AgencyName));
+
+        var music = await BuildMusicAsync(campaign, cancellationToken);
+        var jobs = new List<RenderDraftJob>();
+        foreach (var post in campaign.SuppliedPosts)
+        {
+            // Media deleted since the posts were sent is left out; a post with none left can't render.
+            var postMedia = post.MediaAssetIds.Where(media.ContainsKey).Select(id => media[id]).ToList();
+            if (postMedia.Count == 0) continue;
+            jobs.Add(SuppliedJob(campaign, post, brandKit, postMedia, music));
+        }
+        if (jobs.Count == 0)
+        {
+            campaign.MarkGenerationFailed(campaign.GenerationRound,
+                "The photos and clips these posts use are no longer in the media library.", time.GetUtcNow());
+            await db.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        // Quick formats first, as in generation: images show in the studio within seconds.
+        PostFormat[] order = [PostFormat.ImagePost, PostFormat.Story, PostFormat.Carousel, PostFormat.Reel];
+        jobs = [.. jobs.OrderBy(j => Array.IndexOf(order, Enum.Parse<PostFormat>(j.Format)))];
+        try
+        {
+            await dispatcher.DispatchRenderDraftsAsync(new RenderDraftsWorkflowRequest(campaign.Id, campaign.AgencyId, campaign.GenerationRound, jobs), cancellationToken);
+        }
+        catch (UpstreamServiceException ex)
+        {
+            await FailDispatchAsync(campaign, ex, cancellationToken);
+        }
+    }
+
+    private static RenderDraftJob SuppliedJob(Campaign campaign, SuppliedPost post, BrandKitPayload brandKit, List<RenderMediaPayload> media, MusicPayload music)
+    {
+        var concept = post.Concept.ToString();
+        var props = new RenderDraftProps(
+            brandKit, campaign.Destination, campaign.Title, campaign.DurationDays, campaign.PriceFrom, campaign.Currency,
+            campaign.PriceBasis.ToString(), post.CallToAction, media);
+        props = post.Format switch
+        {
+            PostFormat.Reel => WithMusic(props with
+            {
+                Hook = post.Headline,
+                Captions = post.ReelLines.Count > 0 ? post.ReelLines : [post.Headline],
+                MusicMood = post.MusicMood ?? "upbeat",
+                TargetDurationSeconds = SuppliedReelSeconds,
+            }, campaign, music),
+            PostFormat.ImagePost => props with { Headline = post.Headline, Bullets = post.Bullets },
+            PostFormat.Carousel => props with { Headline = post.Headline, Slides = [.. post.Slides.Select(s => new RenderSlidePayload(s.Kind, s.Title, s.Text))] },
+            _ => props with { Headline = post.Headline },
+        };
+        var composition = post.Format switch
+        {
+            PostFormat.Reel => "TourPromo",
+            PostFormat.ImagePost => "TourImagePost",
+            PostFormat.Carousel => "TourCarouselSlide",
+            _ => "TourStory",
+        };
+        var copy = new RenderDraftCopy(concept, post.Headline, post.Headline, post.Headline, post.Caption, post.Hashtags, [], 0, null);
+        return new RenderDraftJob(copy, post.Format.ToString(),
+            new RenderDraftRequest(campaign.AgencyId, campaign.Id, campaign.GenerationRound, concept, post.Format.ToString(), composition, props));
+    }
+
+    /// <summary>
+    /// Reel soundtrack, as generation picks it: none, the chosen track, or (automatic) the agency's
+    /// track for the post's mood, else any agency track as a fallback, else the built-in mood track.
+    /// </summary>
+    private static RenderDraftProps WithMusic(RenderDraftProps props, Campaign campaign, MusicPayload music)
+    {
+        if (music.Mode == nameof(MusicMode.None)) return props with { NoMusic = true };
+        if (music.Tracks.Count == 0) return props;
+        if (music.Mode == nameof(MusicMode.Track)) return props with { MusicUrl = music.Tracks[0].Url };
+        var stable = (int)((uint)campaign.Id.GetHashCode() % 997);
+        var matching = music.Tracks.Where(t => t.Mood == props.MusicMood).ToList();
+        return matching.Count > 0
+            ? props with { MusicUrl = matching[stable % matching.Count].Url }
+            : props with { FallbackMusicUrl = music.Tracks[stable % music.Tracks.Count].Url };
     }
 }

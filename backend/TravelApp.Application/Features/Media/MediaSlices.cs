@@ -85,7 +85,8 @@ internal sealed class MediaProcessingDispatcher(
 
 // ── Upload ────────────────────────────────────────────────────────────────────
 
-public sealed record UploadMediaCommand(Stream Content, long Length, string FileName, string? Title, IReadOnlyList<string>? Tags)
+// FolderId: a media-library folder to file it in (null = unfiled).
+public sealed record UploadMediaCommand(Stream Content, long Length, string FileName, string? Title, IReadOnlyList<string>? Tags, Guid? FolderId = null)
     : IRequest<MediaAssetDto>;
 
 internal sealed class UploadMediaHandler(
@@ -116,6 +117,9 @@ internal sealed class UploadMediaHandler(
         if (request.Length > max) throw Invalid($"{(kind.Type == MediaAssetType.Photo ? "Photos" : "Videos")} can be up to {max / (1024 * 1024)} MB.");
 
         var agencyId = currentUser.AgencyId;
+        if (request.FolderId is { } folderId
+            && !await db.Folders.AnyAsync(f => f.Id == folderId && f.AgencyId == agencyId && f.Section == Domain.Folders.FolderSection.Media, cancellationToken))
+            throw new NotFoundException("Folder", folderId);
         await quota.EnsureCanStoreAsync(agencyId, request.Length + ProcessingHeadroomBytes, cancellationToken);
 
         var stored = await storage.SaveAsync(agencyId, MediaKind.Upload, request.Content, kind.Extension, cancellationToken);
@@ -125,6 +129,7 @@ internal sealed class UploadMediaHandler(
         {
             var file = MediaFile.Create(agencyId, MediaKind.Upload, stored.RelativePath, kind.ContentType, stored.SizeBytes, null, null, now);
             asset = MediaAsset.Upload(agencyId, kind.Type, file.Id, Path.GetFileName(request.FileName), request.Title, request.Tags, now);
+            if (request.FolderId is not null) asset.MoveToFolder(request.FolderId);
             db.MediaFiles.Add(file);
             db.MediaAssets.Add(asset);
             await db.SaveChangesAsync(cancellationToken);

@@ -35,6 +35,8 @@ public interface IApplicationDbContext
     DbSet<AiVideoUsage> AiVideoUsages { get; }
     DbSet<AgencyAiSettings> AgencyAiSettings { get; }
     DbSet<AgencyWhatsAppSettings> AgencyWhatsAppSettings { get; }
+    DbSet<TravelApp.Domain.AccessKeys.AccessKey> AccessKeys { get; }
+    DbSet<TravelApp.Domain.AccessKeys.AccessKeyActivity> AccessKeyActivities { get; }
     DbSet<TravelApp.Domain.WhatsApp.WhatsAppAccount> WhatsAppAccounts { get; }
     DbSet<TravelApp.Domain.WhatsApp.WhatsAppConversation> WhatsAppConversations { get; }
     DbSet<TravelApp.Domain.WhatsApp.WhatsAppMessage> WhatsAppMessages { get; }

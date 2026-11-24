@@ -48,7 +48,9 @@ public sealed record PostDto(
     bool IsRecommended,
     IReadOnlyList<PostAssetDto> Assets,
     IReadOnlyList<PublicationDto> Publications,
-    Guid? FolderId = null);
+    Guid? FolderId = null,
+    // Written by a connected tool (e.g. "Claude") rather than the app's AI; null for AI drafts.
+    string? FromTool = null);
 
 /// <summary>
 /// Loads everything a set of posts needs for display — file URLs and sizes, campaign titles,
@@ -101,8 +103,9 @@ internal sealed class PostReader(IApplicationDbContext db, IMediaStorage storage
                 post.Id, post.CampaignId, titles.GetValueOrDefault(post.CampaignId, string.Empty), post.GenerationRound,
                 post.Format, post.Concept, post.Headline, post.Caption, post.Hashtags, post.SearchKeywords,
                 post.AiScore, post.AiRationale, post.DurationSeconds, post.Status, size, post.CreatedAt, post.SavedAt,
-                IsRecommended: post.AiScore == best, assets,
-                [.. publications[post.Id].OrderByDescending(p => p.ScheduledForUtc)], post.FolderId);
+                IsRecommended: post.Origin == PostOrigin.Generated && post.AiScore == best, assets,
+                [.. publications[post.Id].OrderByDescending(p => p.ScheduledForUtc)], post.FolderId,
+                post.Origin == PostOrigin.ConnectedTool ? post.OriginToolName ?? "Connected tool" : null);
         })];
     }
 

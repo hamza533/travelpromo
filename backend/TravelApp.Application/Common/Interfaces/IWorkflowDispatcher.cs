@@ -175,6 +175,55 @@ public sealed record SampleAnalysisWorkflowRequest(
     // Read by the agency's own AI model (via the gateway) when it's set for media tagging.
     bool UseOwnModel = false);
 
+/// <summary>
+/// Posts a connected tool wrote: each job is rendered exactly as given (no AI copy, no stock footage),
+/// then reported like generated posts (post-ready per post, content-ready at the end).
+/// </summary>
+public sealed record RenderDraftsWorkflowRequest(Guid CampaignId, Guid AgencyId, int GenerationRound, IReadOnlyList<RenderDraftJob> Jobs);
+
+/// <summary>One render: the post's words (read back by the workflow's post-from-render step) and the renderer request.</summary>
+public sealed record RenderDraftJob(RenderDraftCopy Concept, string Format, RenderDraftRequest RenderRequest);
+
+/// <summary>Same field names as an AI concept, so the generation workflow's post step reads it unchanged.</summary>
+public sealed record RenderDraftCopy(
+    string Concept,
+    string Hook,
+    string ImageHeadline,
+    string StoryHeadline,
+    string Caption,
+    IReadOnlyList<string> Hashtags,
+    IReadOnlyList<string> SearchKeywords,
+    decimal AiScore,
+    string? AiRationale);
+
+public sealed record RenderDraftRequest(Guid AgencyId, Guid CampaignId, int GenerationRound, string Concept, string Format, string Composition, RenderDraftProps Props);
+
+/// <summary>The composition props (frontend/src/remotion/types.ts); format-specific fields are null when unused.</summary>
+public sealed record RenderDraftProps(
+    BrandKitPayload BrandKit,
+    string Destination,
+    string Title,
+    int DurationDays,
+    decimal PriceFrom,
+    string Currency,
+    string PriceBasis,
+    string CallToAction,
+    IReadOnlyList<RenderMediaPayload> Media,
+    string? Headline = null,
+    string? Hook = null,
+    IReadOnlyList<string>? Captions = null,
+    IReadOnlyList<string>? Bullets = null,
+    IReadOnlyList<RenderSlidePayload>? Slides = null,
+    string? MusicMood = null,
+    string? MusicUrl = null,
+    string? FallbackMusicUrl = null,
+    bool? NoMusic = null,
+    int? TargetDurationSeconds = null);
+
+public sealed record RenderSlidePayload(string Kind, string Title, string? Text);
+
+public sealed record RenderMediaPayload(string Type, string Url, int? Width, int? Height, double? DurationSeconds, string Credit);
+
 public interface IWorkflowDispatcher
 {
     /// <exception cref="Exceptions.UpstreamServiceException">n8n is unreachable, timed out or couldn't produce a draft.</exception>
@@ -182,6 +231,9 @@ public interface IWorkflowDispatcher
 
     /// <exception cref="Exceptions.UpstreamServiceException">n8n is unreachable or rejected the request.</exception>
     Task DispatchGenerationAsync(GenerationWorkflowRequest request, CancellationToken cancellationToken);
+
+    /// <exception cref="Exceptions.UpstreamServiceException">n8n is unreachable or rejected the request.</exception>
+    Task DispatchRenderDraftsAsync(RenderDraftsWorkflowRequest request, CancellationToken cancellationToken);
 
     /// <exception cref="Exceptions.UpstreamServiceException">n8n is unreachable or rejected the request.</exception>
     Task DispatchPublishAsync(PublishWorkflowRequest request, CancellationToken cancellationToken);

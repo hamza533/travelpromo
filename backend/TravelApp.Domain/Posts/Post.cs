@@ -24,6 +24,13 @@ public enum PostStatus
     Saved,
 }
 
+/// <summary>Who wrote a post: the app's AI, or a connected tool (Claude, Cursor, Codex…).</summary>
+public enum PostOrigin
+{
+    Generated,
+    ConnectedTool,
+}
+
 public enum PostAssetRole
 {
     Video,
@@ -60,6 +67,10 @@ public sealed class Post : Entity
     public string? AiRationale { get; private set; }
     public int? DurationSeconds { get; private set; }
 
+    public PostOrigin Origin { get; private set; }
+    /// <summary>The connected tool that wrote it (e.g. "Claude"), when <see cref="Origin"/> is ConnectedTool.</summary>
+    public string? OriginToolName { get; private set; }
+
     public PostStatus Status { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -90,10 +101,13 @@ public sealed class Post : Entity
         string? aiRationale,
         int? durationSeconds,
         IEnumerable<PostAsset> assets,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        string? connectedToolName = null)
     {
         var post = new Post
         {
+            Origin = connectedToolName is null ? PostOrigin.Generated : PostOrigin.ConnectedTool,
+            OriginToolName = connectedToolName,
             AgencyId = agencyId,
             CampaignId = campaignId,
             GenerationRound = generationRound,

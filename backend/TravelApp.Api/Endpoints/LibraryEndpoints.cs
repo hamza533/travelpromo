@@ -63,11 +63,11 @@ public static class LibraryEndpoints
             TypedResults.Ok(await sender.Send(new ListMediaTagsQuery(), ct)));
 
         // Multipart: file + optional title and comma-separated tags. Bearer-token API, so no antiforgery.
-        media.MapPost("/", async (IFormFile file, [FromForm] string? title, [FromForm] string? tags, ISender sender, CancellationToken ct) =>
+        media.MapPost("/", async (IFormFile file, [FromForm] string? title, [FromForm] string? tags, [FromForm] Guid? folderId, ISender sender, CancellationToken ct) =>
             {
                 await using var content = file.OpenReadStream();
                 var tagList = tags?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                var asset = await sender.Send(new UploadMediaCommand(content, file.Length, file.FileName, title, tagList), ct);
+                var asset = await sender.Send(new UploadMediaCommand(content, file.Length, file.FileName, title, tagList, folderId), ct);
                 return TypedResults.Created($"/api/media/{asset.Id}", asset);
             })
             .DisableAntiforgery()

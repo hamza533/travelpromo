@@ -8,6 +8,7 @@ public sealed class N8nOptions
 
     [Required] public Uri BaseUrl { get; init; } = null!;
     [Required] public string GenerateWebhookPath { get; init; } = "/webhook/generate-tour-promo";
+    [Required] public string RenderDraftsWebhookPath { get; init; } = "/webhook/render-drafts";
     [Required] public string PublishWebhookPath { get; init; } = "/webhook/publish-to-meta";
     [Required] public string MediaWebhookPath { get; init; } = "/webhook/process-media";
     [Required] public string DraftTourWebhookPath { get; init; } = "/webhook/draft-tour";

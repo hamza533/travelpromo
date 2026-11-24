@@ -25,7 +25,7 @@ import { useDeletePost, usePost, useSavePosts, useUpdatePost } from '../api';
 import { isActive, splitTags, type Post } from '../types';
 import { TONES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
-import { ConceptBadge, FORMAT_STYLE, FormatBadge, PostStatusBadge } from './post-badges';
+import { FORMAT_STYLE, FormatBadge, PostStatusBadge, SourceBadge } from './post-badges';
 import { PostMedia } from './post-media';
 import { PublishDialog } from './publish-dialog';
 import { PublicationRow } from './schedule-list';
@@ -59,7 +59,7 @@ export function PostDetail() {
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <FormatBadge format={p.format} />
-            <ConceptBadge concept={p.concept} />
+            <SourceBadge post={p} />
             <PostStatusBadge status={p.status} />
             {p.durationSeconds && <span>· {p.durationSeconds}s</span>}
             {p.sizeBytes > 0 && <span>· {formatBytes(p.sizeBytes)}</span>}
@@ -69,7 +69,7 @@ export function PostDetail() {
         <div className="space-y-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-start gap-3">
-            <ScoreRing score={p.aiScore} size={48} title={p.aiRationale ?? undefined} />
+            {!p.fromTool && <ScoreRing score={p.aiScore} size={48} title={p.aiRationale ?? undefined} />}
             <div className="space-y-1">
               <h1 className="text-xl font-semibold leading-snug">{p.headline}</h1>
               <p className="text-sm text-muted-foreground">
