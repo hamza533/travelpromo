@@ -18,6 +18,7 @@ Everything lands in the TravelPromo studio as drafts for the team to review.
 |---|---|
 | `TRAVELPROMO_URL` | The TravelPromo address shown in Settings → Connected tools (locally `http://localhost:5000`) |
 | `TRAVELPROMO_KEY` | A personal access key from Settings → Connected tools (`tp_…`) |
+| `TRAVELPROMO_KEY_FILE` | Instead of `TRAVELPROMO_KEY`: a file holding the key, so it stays out of settings files people share |
 | `TRAVELPROMO_FOLDERS` | Folders the assistant may read, separated by `;` (e.g. `C:\Users\me\Pictures\Tours;D:\Footage`). Without it the assistant only uses media already in TravelPromo |
 | `TRAVELPROMO_FFMPEG` | Optional path to ffmpeg, for video frames (otherwise `ffmpeg` on the PATH) |
 
@@ -49,6 +50,8 @@ claude mcp add travelpromo --scope user -e TRAVELPROMO_URL=http://localhost:5000
   }
 }
 ```
+
+**Antigravity** (`~/.gemini/config/mcp_config.json`, via the agent panel → MCP Servers → Manage MCP Servers → View raw config) uses the same shape as Cursor above.
 
 **Codex** (`~/.codex/config.toml`):
 

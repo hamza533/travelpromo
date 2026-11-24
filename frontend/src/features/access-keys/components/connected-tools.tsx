@@ -58,14 +58,14 @@ export function ConnectedTools() {
 function Intro() {
   const steps: { icon: LucideIcon; tone: Tone; title: string; text: string }[] = [
     { icon: KeyRound, tone: 'violet', title: 'Create an access key', text: 'One per assistant or computer, so you can switch each off on its own.' },
-    { icon: Plug, tone: 'sky', title: 'Add TravelPromo to the assistant', text: 'Paste the ready-made setup for Claude, Cursor or Codex below.' },
+    { icon: Plug, tone: 'sky', title: 'Add TravelPromo to the assistant', text: 'Paste the ready-made setup for Claude, Cursor, Codex or Antigravity below.' },
     { icon: Bot, tone: 'coral', title: 'Ask for posts', text: '“Use the photos in my Hunza folder to make three Reels for the spring tour.”' },
   ];
   return (
     <Card className="border-violet-200 bg-linear-to-br from-violet-50 to-sky-50 dark:border-violet-400/30 dark:from-violet-400/10 dark:to-sky-400/10">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Bot className="size-4 text-violet-500" /> Connect Claude, Cursor or Codex
+          <Bot className="size-4 text-violet-500" /> Connect Claude, Cursor, Codex or Antigravity
         </CardTitle>
         <CardDescription>
           Let an AI assistant on your computer make drafts for you: it can read your tours and media library, look at photos and videos
@@ -219,13 +219,18 @@ function Permission({
 
 // ── Setup ─────────────────────────────────────────────────────────────────────
 
-type ToolId = 'claude-desktop' | 'claude-code' | 'cursor' | 'codex';
+type ToolId = 'claude-desktop' | 'claude-code' | 'cursor' | 'codex' | 'antigravity';
 
 const TOOLS: { id: ToolId; label: string; where: string }[] = [
   { id: 'claude-desktop', label: 'Claude Desktop', where: 'Claude Desktop → Settings → Developer → Edit config, paste this, save and restart Claude.' },
   { id: 'claude-code', label: 'Claude Code', where: 'Run this once in a terminal.' },
   { id: 'cursor', label: 'Cursor', where: 'Cursor → Settings → Tools → New tool server, or add this to the file .cursor/mcp.json in your home folder.' },
   { id: 'codex', label: 'Codex', where: 'Add this to the file .codex/config.toml in your home folder, then restart Codex.' },
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    where: 'Antigravity → agent panel → MCP Servers → Manage MCP Servers → View raw config. Paste this (or add the “travelpromo” part to what’s there), save, then refresh.',
+  },
 ];
 
 const PACKAGE = '@travelpromo/connector';

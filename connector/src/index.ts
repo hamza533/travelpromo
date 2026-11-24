@@ -5,11 +5,11 @@
 // post drafts — written by the assistant, or by TravelPromo's own AI. Drafts land in the studio for
 // the team to review. Scheduling and publishing exist only when the access key allows them.
 //
-// Settings (environment): TRAVELPROMO_URL, TRAVELPROMO_KEY, TRAVELPROMO_FOLDERS (";"-separated),
+// Settings (environment): TRAVELPROMO_URL, TRAVELPROMO_KEY (or TRAVELPROMO_KEY_FILE), TRAVELPROMO_FOLDERS (";"-separated),
 // optional TRAVELPROMO_FFMPEG (path to ffmpeg for video frames).
 //
 // stdout carries the protocol: log only to stderr.
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -90,6 +90,8 @@ function toolNameFrom(client: string | undefined): string | undefined {
   if (name.includes('claude')) return 'Claude';
   if (name.includes('cursor')) return 'Cursor';
   if (name.includes('codex')) return 'Codex';
+  if (name.includes('antigravity')) return 'Antigravity';
+  if (name.includes('gemini')) return 'Gemini';
   if (name.includes('windsurf')) return 'Windsurf';
   if (name.includes('copilot') || name.includes('vscode') || name.includes('visual studio code')) return 'VS Code';
   return undefined;
@@ -98,9 +100,17 @@ function toolNameFrom(client: string | undefined): string | undefined {
 // ── Start ─────────────────────────────────────────────────────────────────────
 
 const url = process.env.TRAVELPROMO_URL?.trim() || 'http://localhost:5000';
-const key = process.env.TRAVELPROMO_KEY?.trim();
+// The key itself, or a file holding it (keeps it out of assistant settings files people share).
+let key = process.env.TRAVELPROMO_KEY?.trim();
+if (!key && process.env.TRAVELPROMO_KEY_FILE?.trim()) {
+  try {
+    key = (await readFile(process.env.TRAVELPROMO_KEY_FILE.trim(), 'utf8')).trim();
+  } catch (error) {
+    log(`Couldn't read TRAVELPROMO_KEY_FILE: ${(error as Error).message}`);
+  }
+}
 if (!key || !key.startsWith('tp_')) {
-  log('TRAVELPROMO_KEY is missing. Create an access key in TravelPromo → Settings → Connected tools and add it to this assistant\'s settings.');
+  log('TRAVELPROMO_KEY is missing. Create an access key in TravelPromo → Settings → Connected tools and add it to this assistant\'s settings (or put it in a file and set TRAVELPROMO_KEY_FILE).');
   process.exit(1);
 }
 
