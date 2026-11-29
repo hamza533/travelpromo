@@ -11,7 +11,7 @@ namespace TravelApp.Infrastructure.Publishing;
 /// the 30 s publication scheduler so a slow Graph sync never delays a scheduled post. Each agency
 /// runs in its own DI scope (fresh DbContext), so one agency's failure can't affect the next.
 /// </summary>
-internal sealed class InsightsSyncService(IServiceScopeFactory scopes, ILogger<InsightsSyncService> logger) : BackgroundService
+internal sealed class InsightsSyncService(IServiceScopeFactory scopes, Microsoft.Extensions.Options.IOptions<TravelApp.Infrastructure.Background.BackgroundOptions> pace, ILogger<InsightsSyncService> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromHours(1);
     private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(1);
@@ -21,7 +21,7 @@ internal sealed class InsightsSyncService(IServiceScopeFactory scopes, ILogger<I
         try { await Task.Delay(StartupDelay, stoppingToken); }
         catch (OperationCanceledException) { return; }
 
-        using var timer = new PeriodicTimer(Interval);
+        using var timer = new PeriodicTimer(pace.Value.Pace(Interval));
         do
         {
             try

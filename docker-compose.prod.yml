@@ -1,0 +1,244 @@
+# Demo/production server (docs/deployment.md): API, AI workflows, video renderers and media behind Caddy.
+# The app screens run on Vercel and the app database on Neon; this file runs everything else.
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#   docker compose -f docker-compose.prod.yml --env-file .env.production run --rm migrator
+#
+# Only Caddy is public (80/443). The n8n editor listens on the server's localhost: reach it through an
+# SSH tunnel (ssh -L 5678:localhost:5678 ubuntu@<server>), never from the internet.
+name: travelpromo
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-n8n-environment: &n8n-environment
+  DB_TYPE: postgresdb
+  DB_POSTGRESDB_HOST: postgres
+  DB_POSTGRESDB_PORT: 5432
+  DB_POSTGRESDB_DATABASE: n8n
+  DB_POSTGRESDB_USER: n8n
+  DB_POSTGRESDB_PASSWORD: ${N8N_DB_PASSWORD:?set N8N_DB_PASSWORD}
+  N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY}
+  EXECUTIONS_MODE: queue
+  QUEUE_BULL_REDIS_HOST: redis
+  QUEUE_BULL_REDIS_PORT: 6379
+  N8N_GRACEFUL_SHUTDOWN_TIMEOUT: "600"
+  N8N_HOST: localhost
+  N8N_PORT: 5678
+  N8N_PROTOCOL: http
+  N8N_WEBHOOK_URL: http://n8n:5678/
+  # The editor is only reached through an SSH tunnel on http://localhost:5678.
+  N8N_SECURE_COOKIE: "false"
+  GENERIC_TIMEZONE: ${TZ:-UTC}
+  TZ: ${TZ:-UTC}
+  N8N_RUNNERS_ENABLED: "true"
+  N8N_DIAGNOSTICS_ENABLED: "false"
+  N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+  N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+  NODE_FUNCTION_ALLOW_BUILTIN: crypto
+  N8N_RUNNERS_TASK_TIMEOUT: "900"
+  N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+  # Keep the execution history small on a demo server.
+  EXECUTIONS_DATA_PRUNE: "true"
+  EXECUTIONS_DATA_MAX_AGE: "168"
+  TRAVELAPP_WEBHOOK_HMAC_SECRET: ${N8N_WEBHOOK_HMAC_SECRET:?set N8N_WEBHOOK_HMAC_SECRET}
+  TRAVELAPP_BACKEND_URL: http://backend:5000
+  TRAVELAPP_RENDERER_URL: http://renderer-lb:3100
+  TRAVELAPP_META_GRAPH_VERSION: ${META_GRAPH_API_VERSION:-v24.0}
+
+x-backend-environment: &backend-environment
+  ASPNETCORE_ENVIRONMENT: Production
+  ASPNETCORE_HTTP_PORTS: 5000
+  # Neon (or any Postgres): Host=…;Database=…;Username=…;Password=…;SSL Mode=Require
+  ConnectionStrings__Default: ${APP_DATABASE_CONNECTION:?set APP_DATABASE_CONNECTION}
+  Jwt__Issuer: ${JWT_ISSUER:-travelapp-api}
+  Jwt__Audience: ${JWT_AUDIENCE:-travelapp-web}
+  Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY}
+  Jwt__AccessTokenMinutes: ${JWT_ACCESS_TOKEN_MINUTES:-60}
+  N8n__BaseUrl: http://n8n:5678
+  N8n__HmacSecret: ${N8N_WEBHOOK_HMAC_SECRET:?set N8N_WEBHOOK_HMAC_SECRET}
+  Meta__AppId: ${META_APP_ID:-}
+  Meta__AppSecret: ${META_APP_SECRET:-}
+  Meta__LoginConfigId: ${META_LOGIN_CONFIG_ID:-}
+  Meta__GraphVersion: ${META_GRAPH_API_VERSION:-v24.0}
+  WhatsApp__AppId: ${META_APP_ID:-}
+  WhatsApp__GraphVersion: ${META_GRAPH_API_VERSION:-v24.0}
+  Ai__BuiltIn__ApiKey: ${GOOGLE_AI_STUDIO_API_KEY:-}
+  App__FrontendUrl: ${FRONTEND_PUBLIC_URL:?set FRONTEND_PUBLIC_URL}
+  Cors__AllowedOrigins__0: ${FRONTEND_PUBLIC_URL}
+  Auth__AllowRegistration: ${ALLOW_REGISTRATION:-false}
+  Email__SmtpHost: ${SMTP_HOST:-}
+  Email__SmtpPort: ${SMTP_PORT:-587}
+  Email__From: ${EMAIL_FROM:-no-reply@travelpromo.local}
+  DataProtection__ApplicationName: TravelApp
+  DataProtection__KeysPath: /var/dataprotection-keys
+  Media__RootPath: /data/media
+  Media__PublicBaseUrl: https://${API_DOMAIN:?set API_DOMAIN}
+  Media__AppBaseUrl: https://${API_DOMAIN}
+  ConnectedTools__ApiUrl: https://${API_DOMAIN}
+  # Uploads go straight from the browser to this server (Vercel caps requests at 4.5 MB).
+  Uploads__DirectToApi: "true"
+  Uploads__PublicApiUrl: https://${API_DOMAIN}
+  Storage__DefaultQuotaBytes: ${STORAGE_QUOTA_BYTES:-2147483648}
+  # Demo: background checks run less often, so a free Neon database can sleep between demos.
+  Background__QuietMode: ${BACKGROUND_QUIET_MODE:-true}
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [backend]
+    logging: *logging
+    networks: [travel-net]
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+    networks: [travel-net]
+
+  # n8n's own data only (the app's data is on Neon).
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: n8n
+      POSTGRES_PASSWORD: ${N8N_DB_PASSWORD}
+      POSTGRES_DB: n8n
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U n8n -d n8n"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+    networks: [travel-net]
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      <<: *n8n-environment
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n:/opt/travelapp:ro
+    ports: ["127.0.0.1:5678:5678"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    logging: *logging
+    networks: [travel-net]
+
+  n8n-worker:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-latest}
+    restart: unless-stopped
+    command: ["worker", "--concurrency=${N8N_WORKER_CONCURRENCY:-10}"]
+    stop_grace_period: 10m
+    deploy:
+      replicas: ${N8N_WORKERS:-2}
+    depends_on:
+      n8n: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      <<: *n8n-environment
+      QUEUE_HEALTH_CHECK_ACTIVE: "true"
+    logging: *logging
+    networks: [travel-net]
+
+  backend:
+    build:
+      context: ./backend
+      target: runtime
+    image: travelpromo-api
+    restart: unless-stopped
+    depends_on:
+      n8n: { condition: service_started }
+    environment:
+      <<: *backend-environment
+    volumes:
+      - dataprotection_keys:/var/dataprotection-keys
+      - media:/data/media
+    logging: *logging
+    networks: [travel-net]
+
+  # One-off: applies database migrations to Neon, then exits.
+  migrator:
+    build:
+      context: ./backend
+      target: migrator
+    image: travelpromo-migrator
+    profiles: [tools]
+    environment:
+      <<: *backend-environment
+    command: ["--connection", "${APP_DATABASE_CONNECTION}"]
+    logging: *logging
+    networks: [travel-net]
+
+  renderer:
+    build:
+      context: .
+      dockerfile: renderer/Dockerfile
+    image: travelpromo-renderer
+    restart: unless-stopped
+    deploy:
+      replicas: ${RENDERER_REPLICAS:-2}
+    environment:
+      RENDER_CONCURRENCY: ${RENDER_CONCURRENCY:-}
+      REMOTION_LICENSE_KEY: ${REMOTION_LICENSE_KEY:-}
+      BACKEND_PUBLIC_URL: https://${API_DOMAIN}
+      BACKEND_INTERNAL_URL: http://backend:5000
+    volumes:
+      - media:/data/media
+      - renders:/data/renders:ro
+    shm_size: 1gb
+    logging: *logging
+    networks: [travel-net]
+
+  renderer-lb:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    depends_on: [renderer]
+    volumes:
+      - ./infra/renderer-lb/nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/lb-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    logging: *logging
+    networks: [travel-net]
+
+networks:
+  travel-net:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+  postgres_data:
+  n8n_data:
+  redis_data:
+  dataprotection_keys:
+  renders:
+  media:

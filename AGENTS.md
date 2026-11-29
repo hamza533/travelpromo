@@ -19,8 +19,9 @@ chat links, chat ads, a team inbox with an AI assistant, voice notes and follow-
 | `frontend/` | Next.js 16 (App Router, Cache Components), React 19, TanStack Query, shadcn/base-ui; features in `src/features/*`; the browser talks to the API only through the `/api/backend/*` proxy (JWT in an httpOnly cookie) |
 | `n8n/` | Generation and publishing workflows. Edit `n8n/src/**`, then rebuild with `build-workflows.mjs` (never edit `n8n/workflows/*.json` by hand) |
 | `renderer/` | Remotion renderer service (videos and stills), several copies behind `renderer-lb` |
-| `infra/` | nginx for the renderer load balancer, Postgres init |
-| `scripts/` | `whatsapp-simulate.mjs`: posts Meta-signed sample WhatsApp messages to the local API |
+| `infra/` | nginx for the renderer load balancer, Postgres init, Caddy (HTTPS) for the demo server |
+| `scripts/` | `whatsapp-simulate.mjs`: posts Meta-signed sample WhatsApp messages to the local API; `server/`: demo server setup, settings, deploy, first owner, media backup |
+| `docker-compose.prod.yml`, `docs/deployment.md` | Demo deployment (Vercel + Neon + Oracle Always Free ARM server): production images (`backend/Dockerfile`, `renderer/Dockerfile`), runbook |
 | `connector/` | "Connected tools": the MCP server (TypeScript, stdio) that Claude, Cursor or Codex runs on the agency's computer; talks to the API with a personal access key (`tp_…`). See `connector/README.md` and README → Connected tools |
 | `showcase-video/` | Remotion promo film for the product (see its `design-spec.md`); renders and media copies aren't in git |
 | `README.md` | Setup, scaling notes, WhatsApp setup — read it first |
@@ -75,7 +76,8 @@ Changing a workflow: see `n8n/README.md` (rebuild → `n8n import:workflow` → 
 - **Done:** Docker stack, .NET API, n8n workflows, renderer, studio/calendar/library UI, tours and media library with folders, image/carousel/story/Reel formats, itinerary-matched stock footage (Pixabay; Pexels removed), Meta login + publishing + paused ads + analytics, team roles and invites, the agency's own AI model, opt-in AI video clips, queue-mode scaling, the showcase video.
 - **WhatsApp (merged in PR #1):** built and unit-tested, checked only with simulated messages. To test for real: add the WhatsApp product and a test number to the Meta app (`WHATSAPP_DEV_*` in `.env`), register the callback in Meta (README → WhatsApp), and link an ad account to the test Page for chat ads. Production needs Tech Provider onboarding, business verification, App Review and a paid Gemini key; message rates (`WhatsApp:Rates`) are not filled in.
 - **Connected tools (merged in PR #2):** personal access keys (Settings → Connected tools; drafts by default, the Owner may add schedule/publish, never paid ads; endpoints closed to keys unless listed in `AccessKeyRoutes.Allowed`), `POST /campaigns/from-copy` + the `render-drafts` n8n workflow (drafts a tool wrote, "From Claude" badge), `folderId` on media uploads, and the `connector/` MCP server. Tested end to end with a scripted MCP client; not yet tried inside a real Claude Desktop/Cursor/Codex. The connector is not on npm (`private: true`; publishing needs the owner's npm account and OK).
-- **Next / deferred:** TikTok and WhatsApp-Channels publishing, billing, production deploy (Hetzner), Meta app review, a hosted connector (no install); built-in mood music folders in `renderer/audio` are still empty.
+- **Demo deployment (branch `demo-deploy`, 2026-11-28):** Vercel Hobby (frontend) + Neon Free (app data) + one Oracle Always Free ARM server (API, n8n, renderers, media, Caddy). Uploads go straight to the API with a 15-minute upload pass (Vercel caps requests at 4.5 MB); invite only (`Auth__AllowRegistration=false`, first owner via `scripts/server/create-owner.sh` from the server itself); `Background__QuietMode` lets Neon sleep. Whole stack tested locally; not deployed yet. Runbook: `docs/deployment.md`.
+- **Next / deferred:** TikTok and WhatsApp-Channels publishing, billing, production deploy (beyond the demo), Meta app review, a hosted connector (no install); built-in mood music folders in `renderer/audio` are still empty.
 
 ## Not in git (bring it separately if needed)
 

@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+.vs/
+**/*.user
+TravelApp.Domain.Tests/
+TravelApp.Application.Tests/
+docker/
+Dockerfile.dev

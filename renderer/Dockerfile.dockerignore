@@ -1,0 +1,7 @@
+# Build context is the repository root: send only what the renderer image needs.
+*
+!renderer/package.json
+!renderer/package-lock.json
+!renderer/src
+!renderer/audio
+!frontend/src/remotion
