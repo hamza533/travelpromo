@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api-client';
+import { api, uploadWithProgress } from '@/lib/api-client';
 import type { BrandKit } from '@/features/brand-kit/api';
 
 export type ToneOfVoice = 'Friendly' | 'Luxury' | 'Adventurous' | 'Professional';
@@ -114,7 +114,8 @@ export function useUploadLogo() {
   return useLogoMutation((file: File) => {
     const form = new FormData();
     form.append('file', file);
-    return api<BrandKit>('/settings/logo', { method: 'POST', body: form });
+    // Same route as other uploads: straight to the API when hosted (see uploadWithProgress).
+    return uploadWithProgress<BrandKit>('/settings/logo', form, () => {});
   });
 }
 

@@ -82,10 +82,16 @@ public static class AccessKeyRoutes
     {
         var endpoint = http.GetEndpoint();
         if (endpoint?.Metadata.GetMetadata<AllowAccessKeysMetadata>() is { } meta) return meta.Scope;
-        if (endpoint is not RouteEndpoint route || route.RoutePattern.RawText is not { } pattern) return null;
+        var path = RouteOf(http);
+        return path is not null && Allowed.TryGetValue($"{http.Request.Method} {path}", out var scopes) ? scopes : null;
+    }
+
+    /// <summary>The matched endpoint's route under /api (e.g. "/media", "/tours/{id:guid}"), or null.</summary>
+    public static string? RouteOf(HttpContext http)
+    {
+        if (http.GetEndpoint() is not RouteEndpoint route || route.RoutePattern.RawText is not { } pattern) return null;
         var path = "/" + pattern.Trim('/');
-        if (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)) path = path[4..];
-        return Allowed.TryGetValue($"{http.Request.Method} {path}", out var scopes) ? scopes : null;
+        return path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) ? path[4..] : path;
     }
 }
 
@@ -97,8 +103,24 @@ internal sealed record AccessKeyRequirement : IAuthorizationRequirement
 
 internal sealed class AccessKeyRequirementHandler(IHttpContextAccessor accessor) : AuthorizationHandler<AccessKeyRequirement>
 {
+    /// <summary>The only endpoints an upload pass (browser → API direct uploads) may call.</summary>
+    public static readonly IReadOnlySet<string> UploadRoutes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "POST /media", "POST /music", "POST /samples", "POST /settings/logo",
+    };
+
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, AccessKeyRequirement requirement)
     {
+        if (context.User.FindFirstValue(AppClaimTypes.AuthMethod) == UploadPass.AuthMethod)
+        {
+            var request = accessor.HttpContext;
+            if (request is not null && UploadRoutes.Contains($"{request.Request.Method} {AccessKeyRoutes.RouteOf(request)}"))
+                context.Succeed(requirement);
+            else if (request is not null)
+                request.Items["team-denied"] = "This upload link only works for uploading files.";
+            return Task.CompletedTask;
+        }
+
         if (!context.User.IsAccessKey())
         {
             context.Succeed(requirement);

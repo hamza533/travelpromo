@@ -13,13 +13,13 @@ namespace TravelApp.Infrastructure.Publishing;
 /// Each tick runs in its own DI scope (fresh DbContext). Single-instance by design (one VPS); the
 /// publications' concurrency token still prevents a double dispatch if two instances ever overlap.
 /// </summary>
-internal sealed class PublicationScheduler(IServiceScopeFactory scopes, ILogger<PublicationScheduler> logger) : BackgroundService
+internal sealed class PublicationScheduler(IServiceScopeFactory scopes, Microsoft.Extensions.Options.IOptions<TravelApp.Infrastructure.Background.BackgroundOptions> pace, ILogger<PublicationScheduler> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(Interval);
+        using var timer = new PeriodicTimer(pace.Value.Pace(Interval));
         do
         {
             try

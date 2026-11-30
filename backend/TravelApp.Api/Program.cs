@@ -72,5 +72,6 @@ api.MapMetaAccountEndpoints();
 api.MapTeamEndpoints();
 api.MapInsightsEndpoints();
 api.MapWebhookEndpoints();
+api.MapUploadEndpoints();
 
 app.Run();

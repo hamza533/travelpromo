@@ -23,7 +23,7 @@ const FALLBACK_ERRORS: Record<string, string> = {
   unavailable: 'The service is not responding. Please try again shortly.',
 };
 
-export function LoginForm() {
+export function LoginForm({ signUpOpen = true }: { signUpOpen?: boolean }) {
   const searchParams = useSearchParams();
   const next = safeNext(searchParams.get('next'));
   const fallbackError = FALLBACK_ERRORS[searchParams.get('error') ?? ''];
@@ -66,12 +66,16 @@ export function LoginForm() {
           <Button type="submit" disabled={login.isPending}>
             {login.isPending ? 'Signing in…' : 'Sign in'}
           </Button>
-          <p className="text-center text-sm text-muted-foreground">
-            New agency?{' '}
-            <Link href="/register" className="font-medium text-foreground underline-offset-4 hover:underline">
-              Create an account
-            </Link>
-          </p>
+          {signUpOpen ? (
+            <p className="text-center text-sm text-muted-foreground">
+              New agency?{' '}
+              <Link href="/register" className="font-medium text-foreground underline-offset-4 hover:underline">
+                Create an account
+              </Link>
+            </p>
+          ) : (
+            <p className="text-center text-sm text-muted-foreground">Accounts are by invitation. Ask your agency&rsquo;s owner to invite you.</p>
+          )}
         </FieldGroup>
       </form>
     </AuthCard>

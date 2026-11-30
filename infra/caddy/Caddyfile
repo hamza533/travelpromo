@@ -1,0 +1,23 @@
+# Public entrance of the demo server: HTTPS for the API (certificates are automatic).
+# API_DOMAIN is e.g. api.130-61-12-34.sslip.io (free, points at the server's IP) or your own domain.
+{$API_DOMAIN} {
+	# Long uploads (videos up to 500 MB) and slow AI calls.
+	reverse_proxy backend:5000 {
+		transport http {
+			read_timeout 15m
+			write_timeout 15m
+		}
+	}
+	# Compress text responses only; media files are already compressed.
+	@text not path /media/*
+	encode @text zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	log {
+		output stdout
+		format console
+	}
+}

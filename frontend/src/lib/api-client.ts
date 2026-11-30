@@ -86,10 +86,15 @@ export function api<T>(path: string, options?: RequestOptions): Promise<T> {
  * Multipart upload with progress (fetch can't report upload progress, XHR can).
  * `onProgress` receives 0..1. Errors are ApiErrors like `api()`'s.
  */
-export function uploadWithProgress<T>(path: string, form: FormData, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
+export async function uploadWithProgress<T>(path: string, form: FormData, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
+  // Hosted on Vercel, the app's proxy takes at most 4.5 MB per request: the API hands out a short-lived
+  // upload pass and the file goes straight to it. No pass (local development): upload through the proxy.
+  const direct = await api<{ pass: string | null; url: string | null }>('/uploads/pass', { method: 'POST' });
+  const target = direct.pass && direct.url ? `${direct.url}${path}` : `/api/backend${path}`;
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/api/backend${path}`);
+    xhr.open('POST', target);
+    if (direct.pass && direct.url) xhr.setRequestHeader('X-Upload-Pass', direct.pass);
     xhr.responseType = 'text';
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {

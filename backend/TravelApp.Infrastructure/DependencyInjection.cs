@@ -74,6 +74,7 @@ public static class DependencyInjection
             .ValidateOnStart();
         services.AddOptions<StorageOptions>().BindConfiguration(StorageOptions.SectionName);
         services.AddSingleton<IMediaStorage, LocalDiskMediaStorage>();
+        services.AddOptions<Background.BackgroundOptions>().BindConfiguration(Background.BackgroundOptions.SectionName);
         services.AddHostedService<PublicationScheduler>();
         services.AddHostedService<InsightsSyncService>();
         services.AddHostedService<WhatsApp.WhatsAppAssistantWorker>();
@@ -102,6 +103,7 @@ public static class DependencyInjection
             .AddEntityFrameworkStores<ApplicationDbContext>()
             .AddSignInManager();
 
+        services.AddOptions<TravelApp.Application.Features.Auth.SignUpOptions>().BindConfiguration(TravelApp.Application.Features.Auth.SignUpOptions.SectionName);
         services.AddOptions<JwtOptions>()
             .BindConfiguration(JwtOptions.SectionName)
             .ValidateDataAnnotations()
@@ -113,9 +115,36 @@ public static class DependencyInjection
             .AddPolicyScheme(Security.AccessKeyAuthentication.SelectorScheme, "App or connected tool", o =>
                 o.ForwardDefaultSelector = context => Security.AccessKeyAuthentication.KeyFrom(context.Request) is not null
                     ? Security.AccessKeyAuthentication.Scheme
-                    : JwtBearerDefaults.AuthenticationScheme)
+                    : Security.UploadPass.From(context.Request) is not null
+                        ? Security.UploadPass.Scheme
+                        : JwtBearerDefaults.AuthenticationScheme)
             .AddScheme<AuthenticationSchemeOptions, Security.AccessKeyHandler>(Security.AccessKeyAuthentication.Scheme, null)
-            .AddJwtBearer();
+            .AddJwtBearer()
+            // Direct uploads from the browser (see UploadPass): the pass comes in its own header.
+            .AddJwtBearer(Security.UploadPass.Scheme, o => o.Events = new JwtBearerEvents
+            {
+                OnMessageReceived = context =>
+                {
+                    context.Token = Security.UploadPass.From(context.Request);
+                    return Task.CompletedTask;
+                },
+            });
+        services.AddOptions<Security.UploadOptions>().BindConfiguration(Security.UploadOptions.SectionName);
+        services.AddSingleton<Security.UploadPassIssuer>();
+        services.AddOptions<JwtBearerOptions>(Security.UploadPass.Scheme)
+            .Configure<IOptions<JwtOptions>>((bearer, jwtOptions) =>
+            {
+                var jwt = jwtOptions.Value;
+                bearer.MapInboundClaims = false;
+                bearer.TokenValidationParameters = new TokenValidationParameters
+                {
+                    ValidIssuer = jwt.Issuer,
+                    ValidAudience = Security.UploadPass.AudienceFor(jwt),
+                    IssuerSigningKey = jwt.GetSecurityKey(),
+                    ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+                    ClockSkew = TimeSpan.FromSeconds(30),
+                };
+            });
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
             .Configure<IOptions<JwtOptions>>((bearer, jwtOptions) =>
             {
