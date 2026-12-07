@@ -1,15 +1,74 @@
-# TravelPromo
+# TravelPromo – AI marketing studio for travel agencies
 
-Turns a tour package into three branded 9:16 promo videos (Adventure / Luxury / Value), lets the
-agency review and request revisions, then publishes the approved video to Facebook/Instagram and
-optionally creates a (paused) Meta ad.
+![The studio: a generated Reel for a 5-day Hunza tour, with AI copy, hashtags and the Adventure / Luxury concepts](showcase-video/video/public/textures/studio-reel.png)
 
+**Turn a tour package into ready-to-publish Reels, image posts, carousels and stories in minutes, review them as a team, and publish to Facebook and Instagram from one calendar.**
+
+For tour and travel agencies that need a steady stream of on-brand social content but don't have a designer or video editor. The agency adds a tour once; the AI writes the copy, picks footage that follows the itinerary stop by stop, renders branded videos and images, and nothing goes out until a person approves it.
+
+[What it does](#what-it-does) · [Architecture](#architecture) · [Stack & why](#stack--why) · [Quick start](#quick-start) · [Deployment runbook](docs/deployment.md) · [Connected tools (MCP)](#connected-tools-claude-cursor-codex-antigravity)
+
+## What it does
+
+- **One tour, a full campaign.** Describe a tour in plain words and the AI drafts the tour form (itinerary, price, highlights). Each campaign produces three concepts (Adventure, Luxury, Value) in any of four formats: **Reel** (9:16 MP4), **image post** (4:5), **carousel** (4–5 slides) and **story** (9:16).
+- **Footage that follows the itinerary.** The AI lists the trip's stops in travel order; each stop is searched on Pixabay and in the agency's own media library, and every result is ranked by meaning against the stop with embeddings, so "Attabad Lake" never brings up the wrong lake.
+- **On-brand rendering.** Remotion renders every video and image with the agency's brand kit (logo, colours, fonts), per-mood music and the style learned from the agency's sample posts. Drafts appear in the studio one by one as they render.
+- **Review, then publish.** Owners, editors and reviewers edit captions, request revisions and save drafts. Approved posts are scheduled on a drag-and-drop calendar and published to Facebook and Instagram, optionally as a **paused** paid ad that only an owner or editor can switch on after confirming the spend.
+- **Analytics.** Daily insights from Meta (reach, views, engagement, clicks, ad spend) compared with the previous period, per post and per channel.
+- **WhatsApp (opt-in).** Chat links with tour codes, click-to-WhatsApp ads, a team inbox with an AI assistant that drafts or sends replies within code guardrails (unknown prices, bookings and complaints always go to a person), voice-note transcription and approved follow-up templates.
+- **Bring your own AI model.** An agency can use its own OpenAI, Claude, Gemini, Mistral or any OpenAI-compatible key for copy and tagging; the key is encrypted and never leaves the API.
+- **Connected tools (MCP).** An MCP server lets Claude, Cursor or Codex on the agency's computer create tours, upload local media and draft posts through scoped personal access keys. Publishing needs an owner-granted permission; paid ads are never possible with a key.
+
+## Screens
+
+| | |
+|---|---|
+| ![Campaign review before generating: package, itinerary, formats and footage settings](showcase-video/video/public/textures/builder-review.png) | ![Calendar with posts ready to schedule](showcase-video/video/public/textures/calendar-full.png) |
+
+## How it is built to hold up
+
+- **Long-running work never blocks the app.** Generation runs in n8n queue mode with several Remotion renderers behind a least-connections load balancer. Two campaigns started together render side by side in about 3 minutes instead of about 6.
+- **Failures are contained.** The main Gemini model gets one 30-second try, then a lighter model takes over with retries; a generation round that never reports back is closed after 60 minutes, keeping whatever drafts arrived. Pixabay calls are paced to stay within its rate limit.
+- **Every request is scoped and checked.** All queries are scoped to the agency, and the member's current role is read from the database on every request, so role changes apply immediately.
+- **Secrets stay secret.** Meta, WhatsApp and bring-your-own-model keys are encrypted with ASP.NET Data Protection; webhooks between the API and n8n are signed both ways.
+- **Costs are bounded.** Opt-in AI video clips are reserved against a monthly allowance before a round starts, so a round can't overspend; storage quotas block new work instead of deleting files.
+- **Tested.** 147 xUnit tests across the domain and application layers, plus tests for the MCP connector.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  B[Browser] -->|/api/backend/* proxy, JWT in httpOnly cookie| FE[Next.js 16 app]
+  FE --> API[.NET 10 API<br/>clean architecture + MediatR]
+  API --> DB[(PostgreSQL)]
+  API -->|signed webhook| N8N[n8n workflows<br/>queue mode + Redis]
+  N8N --> GEM[Gemini<br/>copy, vision, embeddings]
+  N8N --> PIX[Pixabay stock]
+  N8N --> LB[Renderer load balancer] --> R[Remotion renderers]
+  N8N -->|signed callbacks| API
+  N8N --> META[Meta Graph &<br/>Marketing API]
+  API --> META
+  WA[WhatsApp Cloud API] -->|signed webhook| API
+  MCP[MCP connector<br/>Claude, Cursor, Codex] -->|personal access key| API
 ```
-Next.js 16 ──/api/backend/*──▶ .NET 10 API ──signed webhook──▶ n8n ──▶ Gemini · Pixabay
- (BFF, httpOnly JWT)            │  Postgres                    │
-                                ◀──── signed callbacks ────────┤──▶ Remotion renderer ──▶ MP4s
-                                                               └──▶ Meta Graph / Marketing API
-```
+
+The API owns every business rule and all data; n8n orchestrates the long-running AI and rendering steps and reports back through signed callbacks; the renderers only draw.
+
+## Stack & why
+
+| Component | Choice | Why |
+|---|---|---|
+| API | .NET 10, clean architecture, MediatR slices, FluentValidation, EF Core | One feature per slice keeps a large product maintainable; rules live in the domain with unit tests |
+| Frontend | Next.js 16 (App Router), React 19, TanStack Query, shadcn/ui | Server components by default; the browser only talks to the API through a proxy, so tokens never reach JavaScript |
+| Orchestration | n8n (queue mode, Redis) | Generation and publishing steps are visible and adjustable; workers scale out |
+| AI | Gemini (copy, vision tagging, embeddings), optional Gemini Omni Flash clips, or the agency's own model | Free tier for development, one key for every AI step, provider switchable per agency |
+| Rendering | Remotion behind nginx | Videos and images are React components, so the brand kit and layouts stay in code |
+| Social | Meta Graph and Marketing API, WhatsApp Cloud API | Official APIs for publishing, paused ads, insights and messaging |
+| Data | PostgreSQL | One database; embeddings stored as `real[]` and matched over at most 60 candidates, so no vector extension is needed |
+| Integration | MCP server (TypeScript, stdio) | Lets an agency's own AI assistant work in the product with scoped keys |
+| Deployment | Docker Compose; demo on Vercel + Neon + one Oracle Always Free ARM server with Caddy | Runs anywhere with Docker; [runbook](docs/deployment.md) |
+
+## Quick start
 
 | Service | URL | Code |
 |---|---|---|
@@ -19,7 +78,7 @@ Next.js 16 ──/api/backend/*──▶ .NET 10 API ──signed webhook──�
 | Renderer | http://localhost:3100/health | `renderer/` (composition lives in `frontend/src/remotion`) |
 | Postgres | localhost:5432 | migrations in `backend/TravelApp.Infrastructure/Persistence/Migrations` |
 
-## Run
+### Run
 
 ```bash
 cp .env.example .env          # fill the REQUIRED secrets
@@ -34,7 +93,7 @@ http://localhost:3000/register and set up your brand kit.
 Debugging: `.vscode/launch.json` attaches to the .NET API (pick the `TravelApp.Api` process) and
 the Next.js server (port 9229).
 
-## Notes
+## Developer notes
 
 - **Scaling (queue mode + several renderers).**
   - **n8n queue mode:** `n8n` takes webhooks and serves the editor, and puts each run on a Redis queue (`redis`). `n8n-worker` copies run the queued work in parallel. All of them share one environment block (`x-n8n-environment` in `docker-compose.yml`).
