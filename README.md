@@ -6,7 +6,7 @@
 
 For tour and travel agencies that need a steady stream of on-brand social content but don't have a designer or video editor. The agency adds a tour once; the AI writes the copy, picks footage that follows the itinerary stop by stop, renders branded videos and images, and nothing goes out until a person approves it.
 
-[What it does](#what-it-does) · [Architecture](#architecture) · [Stack & why](#stack--why) · [Quick start](#quick-start) · [Deployment runbook](docs/deployment.md) · [Connected tools (MCP)](#connected-tools-claude-cursor-codex-antigravity)
+[What it does](#what-it-does) · [Architecture](#architecture) · [Stack & why](#stack--why) · [Quick start](#quick-start) · [Deployment runbook](docs/deployment.md) · [Connected tools (MCP)](#connected-tools-claude-cursor-codex-antigravity) · [Case study](docs/case-study.md)
 
 ## What it does
 
