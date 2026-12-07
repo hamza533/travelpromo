@@ -1,0 +1,26 @@
+# Dependency updates arrive once a month, grouped into one pull request per ecosystem,
+# so the repo stays current without a stream of single-package PRs.
+version: 2
+updates:
+- package-ecosystem: nuget
+  directory: /backend
+  schedule:
+    interval: monthly
+  open-pull-requests-limit: 2
+  ignore:
+  # MediatR is pinned to 12.5.0, the last Apache-2.0 release (later versions need a commercial licence).
+  - dependency-name: MediatR
+    update-types: ['version-update:semver-major']
+  groups:
+    nuget-backend:
+      patterns:
+      - '*'
+- package-ecosystem: npm
+  directory: /frontend
+  schedule:
+    interval: monthly
+  open-pull-requests-limit: 2
+  groups:
+    npm-frontend:
+      patterns:
+      - '*'

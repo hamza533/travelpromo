@@ -304,3 +304,7 @@ The connector's tools: `agency_overview`, `list_tours`, `get_tour`, `create_tour
 `view_post`, `update_post_text`, `save_posts`, and — only when the key allows it —
 `list_social_pages`, `schedule_post`, `publish_post_now` (each needs `confirm: true`). See
 `connector/README.md` for setup in each assistant and how to test it.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Remotion has its own licence terms (see Developer notes).
