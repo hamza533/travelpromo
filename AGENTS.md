@@ -84,3 +84,9 @@ Changing a workflow: see `n8n/README.md` (rebuild → `n8n import:workflow` → 
 - `.env` (secrets) — fill in from `.env.example`.
 - Docker volumes: the database (agencies, tours, posts, chats), media files, n8n data (workflows are re-importable from `n8n/workflows`, but credentials saved inside n8n — Gemini, Pixabay — must be re-entered), Data Protection keys (without them stored Meta/WhatsApp connections must be reconnected).
 - Showcase video renders (`showcase-video/video/out`, the finished MP4s) and the copies of demo renders it plays (`showcase-video/video/public/media`).
+
+## Public-facing docs
+
+README.md and docs/case-study.md are read by recruiters and clients. Keep them to what the project does and what it has proven. Open items, known limits, pending evaluations and next steps go in docs/PROGRESS.md (section "Open items and known limits"), not in the README or the case study.
+
+Before starting work, read docs/PROGRESS.md for open items and known limits.

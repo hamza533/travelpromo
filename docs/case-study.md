@@ -2,7 +2,7 @@
 
 **An AI marketing studio for travel agencies: one tour becomes branded Reels, posts, carousels and stories, reviewed by the team and published to Facebook and Instagram from one calendar.**
 
-Portfolio project · designed and built by Hamza Alam Khan with an AI-assisted workflow (Claude Code) · Nov–Dec 2026 · [README](../README.md) · [Deployment runbook](deployment.md)
+Designed and built by Hamza Alam Khan · [README](../README.md) · [Deployment runbook](deployment.md)
 
 ## The problem
 
@@ -24,7 +24,7 @@ A full product: a .NET 10 API, a Next.js studio, n8n workflows that orchestrate 
 
 - **Irrelevant stock footage** ("cones" bringing up ice cream): fixed with a minimum similarity score, with a strict word match as the fallback if the embedding step fails.
 - **Rendering bottlenecks**: n8n queue mode with Redis and several renderers behind a least-connections load balancer.
-- **Unreliable free-tier models**: the main model gets one 30-second try, then a lighter model takes over with retries.
+- **Slow or overloaded models**: the main model gets one 30-second try, then a lighter model takes over with retries.
 - **A provider retiring its video model mid-build** meant switching the AI clip provider behind the same reservation logic.
 - **Meta needs publicly reachable media**: publishing URLs and in-app preview URLs are separated, so a tunnel going down never breaks previews.
 
@@ -38,6 +38,6 @@ A full product: a .NET 10 API, a Next.js studio, n8n workflows that orchestrate 
 
 .NET 10 (clean architecture, MediatR, FluentValidation, EF Core), PostgreSQL, Next.js 16 and React 19, TanStack Query, shadcn/ui, n8n with Redis, Gemini, Remotion, nginx, Meta Graph and Marketing APIs, WhatsApp Cloud API, TypeScript MCP server, Docker Compose.
 
-## Limits and next steps
+## How it's delivered
 
-Not deployed publicly yet (the runbook is ready); WhatsApp was tested with simulated messages only; production needs Meta app review and business verification.
+Ships as Docker Compose with setup and deploy scripts and a step-by-step deployment runbook, so an agency can run it on a single server. Agencies can bring their own AI model key (OpenAI, Claude, Gemini, Mistral), encrypted and never exposed to the browser.
